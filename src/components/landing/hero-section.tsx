@@ -24,6 +24,7 @@ interface HeroSlide {
   badge: string;
   url: string;
   image: string;
+  video?: string;
   alt: string;
   accent: "emerald" | "blue" | "cyan" | "purple" | "amber";
   tagline: string;
@@ -31,6 +32,20 @@ interface HeroSlide {
 }
 
 const HERO_SLIDES: HeroSlide[] = [
+  {
+    id: "borehole-3d",
+    name: "3D Borehole View",
+    title: "Interactive 3D Borehole & Petrel Log Ribbons",
+    category: "3D Subsurface Engine",
+    badge: "Live WebGL 3D • Caliper Mesh",
+    url: "wellqcplus.internal/wells/tuja-2/3d-borehole",
+    image: "/brand/hero-wireline-viewer.png",
+    video: "/brand/hero-3d-borehole.mp4",
+    alt: "WellQCPlus Interactive 3D Borehole Cylinder and Caliper Washout Mesh with Petrel Log Ribbons",
+    accent: "cyan",
+    tagline: "360° rotatable WebGL borehole cylinder with lithology color mapping, caliper washout mesh, radial GR/RT fins, and depth horizon slicing",
+    highlights: ["360° WebGL Borehole Cylinder", "Radial GR & RT Log Ribbons", "Caliper Washout 3D Mesh"],
+  },
   {
     id: "wireline-viewer",
     name: "Wireline Log Viewer",
@@ -107,27 +122,30 @@ const ACCENT_STYLES = {
 
 export function HeroSection() {
   const [currentSlideIndex, setCurrentSlideIndex] = useState(0);
+  const [slideDirection, setSlideDirection] = useState<1 | -1>(1);
   const [isPaused, setIsPaused] = useState(false);
   const [autoplayProgress, setAutoplayProgress] = useState(0);
   const [touchStartX, setTouchStartX] = useState<number | null>(null);
 
-  const SLIDE_DURATION = 5000; // 5 seconds per slide
-  const TICK_INTERVAL = 50;
-
   const currentSlide = HERO_SLIDES[currentSlideIndex];
   const accent = ACCENT_STYLES[currentSlide.accent];
+  const SLIDE_DURATION = currentSlide.video ? 12000 : 5000; // 12s for 3D video showcase, 5s for static slides
+  const TICK_INTERVAL = 50;
 
   const handleNext = useCallback(() => {
+    setSlideDirection(1);
     setCurrentSlideIndex((prev) => (prev + 1) % HERO_SLIDES.length);
     setAutoplayProgress(0);
   }, []);
 
   const handlePrev = useCallback(() => {
+    setSlideDirection(-1);
     setCurrentSlideIndex((prev) => (prev - 1 + HERO_SLIDES.length) % HERO_SLIDES.length);
     setAutoplayProgress(0);
   }, []);
 
   const goToSlide = (idx: number) => {
+    setSlideDirection(idx >= currentSlideIndex ? 1 : -1);
     setCurrentSlideIndex(idx);
     setAutoplayProgress(0);
   };
@@ -164,7 +182,7 @@ export function HeroSection() {
     }, TICK_INTERVAL);
 
     return () => clearInterval(timer);
-  }, [isPaused, handleNext]);
+  }, [isPaused, handleNext, SLIDE_DURATION]);
 
   return (
     <section
@@ -279,20 +297,57 @@ export function HeroSection() {
               onTouchEnd={handleTouchEnd}
               className="relative rounded-2xl overflow-hidden aspect-[16/9] bg-slate-950 group border border-slate-800/80 shadow-inner select-none cursor-grab active:cursor-grabbing"
             >
-              <AnimatePresence mode="wait">
+              <AnimatePresence initial={false} custom={slideDirection} mode="sync">
                 <motion.div
                   key={currentSlide.id}
-                  initial={{ opacity: 0, scale: 0.985 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 1.01 }}
-                  transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-                  className="w-full h-full relative"
+                  custom={slideDirection}
+                  variants={{
+                    enter: (dir: number) => ({
+                      opacity: 0,
+                      x: dir * 28,
+                      scale: 1.02,
+                    }),
+                    center: {
+                      opacity: 1,
+                      x: 0,
+                      scale: 1,
+                    },
+                    exit: (dir: number) => ({
+                      opacity: 0,
+                      x: dir * -28,
+                      scale: 0.99,
+                    }),
+                  }}
+                  initial="enter"
+                  animate="center"
+                  exit="exit"
+                  transition={{
+                    opacity: { duration: 0.65, ease: [0.22, 1, 0.36, 1] },
+                    x: { duration: 0.75, ease: [0.22, 1, 0.36, 1] },
+                    scale: { duration: 0.85, ease: [0.22, 1, 0.36, 1] },
+                  }}
+                  className="absolute inset-0 w-full h-full will-change-transform"
                 >
-                  <img
-                    src={currentSlide.image}
-                    alt={currentSlide.alt}
-                    className="w-full h-full object-cover object-top pointer-events-none"
-                  />
+                  {currentSlide.video ? (
+                    <video
+                      key={currentSlide.video}
+                      src={currentSlide.video}
+                      poster={currentSlide.image}
+                      autoPlay
+                      loop
+                      muted
+                      playsInline
+                      preload="auto"
+                      aria-label={currentSlide.alt}
+                      className="w-full h-full object-cover object-center pointer-events-none"
+                    />
+                  ) : (
+                    <img
+                      src={currentSlide.image}
+                      alt={currentSlide.alt}
+                      className="w-full h-full object-cover object-top pointer-events-none"
+                    />
+                  )}
 
                   {/* Subtle Top Vignette */}
                   <div className="absolute inset-0 bg-gradient-to-t from-slate-950/40 via-transparent to-black/20 pointer-events-none" />
@@ -304,7 +359,7 @@ export function HeroSection() {
                 type="button"
                 onClick={handlePrev}
                 aria-label="Previous slide"
-                className="hidden sm:flex absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-slate-950/70 hover:bg-slate-900 border border-slate-700/80 text-white items-center justify-center backdrop-blur-md opacity-0 group-hover:opacity-100 transition-all duration-200 hover:scale-105 shadow-xl"
+                className="hidden sm:flex absolute left-3 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-slate-950/70 hover:bg-slate-900 border border-slate-700/80 text-white items-center justify-center backdrop-blur-md opacity-0 group-hover:opacity-100 transition-all duration-200 hover:scale-105 shadow-xl"
               >
                 <ChevronLeft className="w-5 h-5" />
               </button>
@@ -312,35 +367,44 @@ export function HeroSection() {
                 type="button"
                 onClick={handleNext}
                 aria-label="Next slide"
-                className="hidden sm:flex absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-slate-950/70 hover:bg-slate-900 border border-slate-700/80 text-white items-center justify-center backdrop-blur-md opacity-0 group-hover:opacity-100 transition-all duration-200 hover:scale-105 shadow-xl"
+                className="hidden sm:flex absolute right-3 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-slate-950/70 hover:bg-slate-900 border border-slate-700/80 text-white items-center justify-center backdrop-blur-md opacity-0 group-hover:opacity-100 transition-all duration-200 hover:scale-105 shadow-xl"
               >
                 <ChevronRight className="w-5 h-5" />
               </button>
 
-              {/* Status Overlay Tagline & Badges */}
-              <div className="absolute bottom-2.5 left-2.5 right-2.5 sm:bottom-4 sm:left-4 sm:right-4 z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-2 pointer-events-none">
-                <div className="flex items-center gap-2 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg sm:rounded-xl bg-slate-950/90 backdrop-blur-md border border-slate-700/70 text-white text-[11px] sm:text-xs shadow-2xl max-w-[88%] sm:max-w-none">
-                  <span className={`w-2 h-2 rounded-full ${accent.indicator} animate-pulse shrink-0`} />
-                  <span className="font-bold tracking-tight truncate">{currentSlide.title}</span>
-                  <span className="hidden sm:inline text-slate-500">&bull;</span>
-                  <span className="hidden sm:inline text-slate-300 font-normal truncate max-w-md">
-                    {currentSlide.tagline}
-                  </span>
-                </div>
-
-                {/* Highlights Chips (Desktop Only) */}
-                <div className="hidden lg:flex items-center gap-1.5">
-                  {currentSlide.highlights.slice(0, 2).map((item, idx) => (
-                    <span
-                      key={idx}
-                      className="px-2.5 py-1 rounded-lg bg-slate-950/80 backdrop-blur-md border border-slate-800 text-[11px] font-medium text-slate-300 shadow-md flex items-center gap-1.5"
-                    >
-                      <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
-                      <span>{item}</span>
+              {/* Status Overlay Tagline & Badges — smoothly animated per slide */}
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={`caption-${currentSlide.id}`}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                  className="absolute bottom-2.5 left-2.5 right-2.5 sm:bottom-4 sm:left-4 sm:right-4 z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-2 pointer-events-none"
+                >
+                  <div className="flex items-center gap-2 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg sm:rounded-xl bg-slate-950/90 backdrop-blur-md border border-slate-700/70 text-white text-[11px] sm:text-xs shadow-2xl max-w-[88%] sm:max-w-none">
+                    <span className={`w-2 h-2 rounded-full ${accent.indicator} animate-pulse shrink-0`} />
+                    <span className="font-bold tracking-tight truncate">{currentSlide.title}</span>
+                    <span className="hidden sm:inline text-slate-500">&bull;</span>
+                    <span className="hidden sm:inline text-slate-300 font-normal truncate max-w-md">
+                      {currentSlide.tagline}
                     </span>
-                  ))}
-                </div>
-              </div>
+                  </div>
+
+                  {/* Highlights Chips (Desktop Only) */}
+                  <div className="hidden lg:flex items-center gap-1.5">
+                    {currentSlide.highlights.slice(0, 2).map((item, idx) => (
+                      <span
+                        key={idx}
+                        className="px-2.5 py-1 rounded-lg bg-slate-950/80 backdrop-blur-md border border-slate-800 text-[11px] font-medium text-slate-300 shadow-md flex items-center gap-1.5"
+                      >
+                        <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
+                        <span>{item}</span>
+                      </span>
+                    ))}
+                  </div>
+                </motion.div>
+              </AnimatePresence>
             </div>
           </div>
 

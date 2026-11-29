@@ -1,0 +1,56 @@
+import {
+  buildBoreholeRingSamples,
+  computeRingRadius,
+  getDefaultPaletteForCurve,
+  normalizeCurveSample,
+  sampleColorMap,
+} from "@/components/well-log/borehole-3d-utils";
+
+describe("3D Borehole Cylinder & Caliper Mesh Utilities", () => {
+  test("sampleColorMap interpolates endpoints and clamps out-of-range inputs", () => {
+    const sand = sampleColorMap(0, "LITHOLOGY");
+    const shale = sampleColorMap(1, "LITHOLOGY");
+    expect(sand[0]).toBeGreaterThan(0.9); // Yellow R
+    expect(shale[0]).toBeLessThan(0.4); // Slate R
+
+    // Clamping
+    expect(sampleColorMap(-5, "HYDROCARBON")).toEqual(sampleColorMap(0, "HYDROCARBON"));
+    expect(sampleColorMap(99, "HYDROCARBON")).toEqual(sampleColorMap(1, "HYDROCARBON"));
+  });
+
+  test("getDefaultPaletteForCurve selects domain-accurate palettes", () => {
+    expect(getDefaultPaletteForCurve("GR", "GAMMA")).toBe("LITHOLOGY");
+    expect(getDefaultPaletteForCurve("RT", "RESISTIVITY")).toBe("HYDROCARBON");
+    expect(getDefaultPaletteForCurve("RHOB", "DENSITY")).toBe("THERMAL");
+  });
+
+  test("normalizeCurveSample handles linear, logarithmic, and null sentinels", () => {
+    expect(normalizeCurveSample(75, 0, 150, false)).toBeCloseTo(0.5, 4);
+    expect(normalizeCurveSample(20, 0.2, 2000, true)).toBeCloseTo(0.5, 4);
+    expect(normalizeCurveSample(-999.25, 0, 150, false)).toBe(-1);
+  });
+
+  test("computeRingRadius scales borehole radius with caliper washout and clamps spikes", () => {
+    const base = 1.25;
+    expect(computeRingRadius(8.5, base, 8.5, true)).toBeCloseTo(1.25, 4);
+    // Washout widens radius
+    expect(computeRingRadius(12.75, base, 8.5, true)).toBeCloseTo(1.875, 4);
+    // Uniform cylinder mode ignores caliper
+    expect(computeRingRadius(12.75, base, 8.5, false)).toBeCloseTo(1.25, 4);
+    // Extreme spike is safely clamped
+    expect(computeRingRadius(999, base, 8.5, true)).toBeCloseTo(base * 2.2, 4);
+  });
+
+  test("buildBoreholeRingSamples downsamples large logs while preserving depth endpoints", () => {
+    const n = 2000;
+    const depths = Array.from({ length: n }, (_, i) => 1000 + i * 0.5);
+    const gr = Array.from({ length: n }, (_, i) => (i === 100 ? -999.25 : 40 + (i % 80)));
+    const cali = Array.from({ length: n }, () => 9.5);
+
+    const rings = buildBoreholeRingSamples(depths, gr, cali, 0, 150, false, 1.25, 8.5, true, 200);
+    expect(rings).toHaveLength(200);
+    expect(rings[0].depth).toBe(1000);
+    expect(rings[rings.length - 1].depth).toBe(depths[n - 1]);
+    expect(rings[0].radius).toBeGreaterThan(1.25);
+  });
+});

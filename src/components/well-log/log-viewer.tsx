@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo, useRef, useCallback, useEffect } from "react";
+import dynamic from "next/dynamic";
 import {
   ZoomIn,
   ZoomOut,
@@ -17,9 +18,30 @@ import {
   AlertTriangle,
   CheckCircle2,
   Activity,
+  Palette,
+  Box,
 } from "lucide-react";
 import { WellLogDataTable } from "./log-data-table";
 import { STANDARD_CURVES, standardiseMnemonic } from "@/lib/las/standardiser";
+import {
+  buildAreaFillPaths,
+  buildCaliperWashoutPaths,
+  buildDensityNeutronCrossover,
+  getTrackFillSpec,
+} from "./petrophysical-fills";
+
+const Borehole3DViewer = dynamic(
+  () => import("./borehole-3d-viewer").then((mod) => mod.Borehole3DViewer),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="min-h-[540px] bg-wellqc-card border border-wellqc-border rounded-2xl flex flex-col items-center justify-center space-y-3 font-mono text-xs text-slate-400">
+        <div className="w-8 h-8 rounded-full border-2 border-cyan-400 border-t-transparent animate-spin" />
+        <span>Initializing 3D WebGL Borehole Engine...</span>
+      </div>
+    ),
+  }
+);
 
 interface LogViewerProps {
   wellName: string;
@@ -38,10 +60,10 @@ interface LogViewerProps {
     severity: string;
     description: string;
   }[];
-  initialLayoutMode?: "GRAPH" | "SPLIT" | "TABLE";
+  initialLayoutMode?: "GRAPH" | "SPLIT" | "TABLE" | "VIEW_3D";
   initialViewMode?: "CLASSIC_PAPER" | "DARK_MODERN";
-  layoutMode?: "GRAPH" | "SPLIT" | "TABLE";
-  onLayoutModeChange?: (mode: "GRAPH" | "SPLIT" | "TABLE") => void;
+  layoutMode?: "GRAPH" | "SPLIT" | "TABLE" | "VIEW_3D";
+  onLayoutModeChange?: (mode: "GRAPH" | "SPLIT" | "TABLE" | "VIEW_3D") => void;
   initialSelectedCurves?: string[];
   isFreeTier?: boolean;
   onUpgradeRequest?: () => void;
@@ -188,10 +210,11 @@ export function WellLogViewer({
   isFreeTier: _isFreeTier = false,
   onUpgradeRequest: _onUpgradeRequest,
 }: LogViewerProps) {
-  const [internalLayoutMode, setInternalLayoutMode] = useState<"GRAPH" | "SPLIT" | "TABLE">(
+  const [internalLayoutMode, setInternalLayoutMode] = useState<"GRAPH" | "SPLIT" | "TABLE" | "VIEW_3D">(
     externalLayoutMode || initialLayoutMode
   );
   const [viewMode] = useState<"CLASSIC_PAPER" | "DARK_MODERN">(initialViewMode);
+  const [showColorFills, setShowColorFills] = useState<boolean>(true);
   const [zoomLevel, setZoomLevel] = useState(1);
   const [selectedDepth, setSelectedDepth] = useState<number | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -258,7 +281,7 @@ export function WellLogViewer({
 
   const layoutMode = externalLayoutMode !== undefined ? externalLayoutMode : internalLayoutMode;
 
-  const handleLayoutModeChange = (mode: "GRAPH" | "SPLIT" | "TABLE") => {
+  const handleLayoutModeChange = (mode: "GRAPH" | "SPLIT" | "TABLE" | "VIEW_3D") => {
     setInternalLayoutMode(mode);
     onLayoutModeChange?.(mode);
   };
@@ -511,8 +534,19 @@ export function WellLogViewer({
     [anomalies, overlapsVisible]
   );
 
+  // Resolve partner NPHI curve key (if present) for Density-Neutron crossover shading
+  const nphiCurveKey = useMemo(() => {
+    return allCurveKeys.find((k) => {
+      const m = curveMetaMap[k]?.mnemonic?.toUpperCase() || standardiseMnemonic(k).standardMnemonic;
+      return m === "NPHI";
+    }) || null;
+  }, [allCurveKeys, curveMetaMap]);
+
   // Computed data for each selected curve track
   const selectedTracks = useMemo(() => {
+    const isDark = viewMode === "DARK_MODERN";
+    const nphiSeries = nphiCurveKey ? curvesData.curves[nphiCurveKey] : undefined;
+
     return selectedCurveKeys
       .filter((k) => allCurveKeys.includes(k))
       .map((key) => {
@@ -543,6 +577,78 @@ export function WellLogViewer({
           visEndIdx
         );
 
+        const fillSpec = showColorFills
+          ? getTrackFillSpec(
+              meta.mnemonic,
+              meta.category,
+              isDark ? meta.colorDark : meta.colorPaper,
+              isDark
+            )
+          : null;
+
+        const leftFillPaths =
+          showColorFills && fillSpec && fillSpec.kind !== "CALIPER_WASHOUT"
+            ? buildAreaFillPaths(
+                series,
+                depthArr,
+                mapValueToX,
+                mapDepthToY,
+                meta.minVal,
+                meta.maxVal,
+                meta.isLogScale,
+                visStartIdx,
+                visEndIdx,
+                0
+              )
+            : [];
+
+        const rightFillPaths =
+          showColorFills && fillSpec?.kind === "LITHOLOGY_GR"
+            ? buildAreaFillPaths(
+                series,
+                depthArr,
+                mapValueToX,
+                mapDepthToY,
+                meta.minVal,
+                meta.maxVal,
+                meta.isLogScale,
+                visStartIdx,
+                visEndIdx,
+                100
+              )
+            : [];
+
+        const caliperWashout =
+          showColorFills && fillSpec?.kind === "CALIPER_WASHOUT"
+            ? buildCaliperWashoutPaths(
+                series,
+                depthArr,
+                mapValueToX,
+                mapDepthToY,
+                meta.minVal,
+                meta.maxVal,
+                visStartIdx,
+                visEndIdx,
+                8.5
+              )
+            : null;
+
+        const isRhobTrack = meta.mnemonic.toUpperCase() === "RHOB" || meta.category.toUpperCase() === "DENSITY";
+        const crossover =
+          showColorFills && isRhobTrack && nphiSeries && nphiSeries.length > 0
+            ? buildDensityNeutronCrossover(
+                series,
+                nphiSeries,
+                depthArr,
+                mapValueToX,
+                mapDepthToY,
+                meta.minVal,
+                meta.maxVal,
+                visStartIdx,
+                visEndIdx
+              )
+            : null;
+
         const curveAnomalies = visibleSpikeAnomalies
           .filter((a) => a.anomalyType !== "IMPOSSIBLE_VALUE")
           .filter((a) => {
@@ -561,6 +667,11 @@ export function WellLogViewer({
           points,
           visibleGaps,
           curveAnomalies,
+          fillSpec,
+          leftFillPaths,
+          rightFillPaths,
+          caliperWashout,
+          crossover,
         };
       });
   }, [
@@ -568,9 +679,14 @@ export function WellLogViewer({
     allCurveKeys,
     curveMetaMap,
     curvesData.curves,
+    depthArr,
     getMissingGaps,
+    mapDepthToY,
+    nphiCurveKey,
     overlapsVisible,
     renderSvgCurve,
+    showColorFills,
+    viewMode,
     visStartIdx,
     visEndIdx,
     visibleSpikeAnomalies,
@@ -955,6 +1071,145 @@ export function WellLogViewer({
     );
   };
 
+  // Shared Petrophysical SVG Color Fills, Lithology Ramps & Crossover Overlays
+  const renderTrackSvgFills = (
+    track: (typeof selectedTracks)[number],
+    isDark: boolean
+  ) => {
+    if (!showColorFills || !track.fillSpec) return null;
+
+    const gradId = `fill-${isDark ? "dark" : "paper"}-${track.key.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+
+    return (
+      <>
+        <defs>
+          <linearGradient id={gradId} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="100" y2="0">
+            {track.fillSpec.stops.map((s, idx) => (
+              <stop key={idx} offset={s.offset} stopColor={s.color} stopOpacity={s.opacity} />
+            ))}
+          </linearGradient>
+        </defs>
+
+        {/* Density-Neutron Crossover Shading (when RHOB track has partner NPHI) */}
+        {track.crossover ? (
+          <>
+            {track.crossover.shalePaths.map((d, i) => (
+              <path
+                key={`shale-${i}`}
+                d={d}
+                fill={isDark ? "#64748b" : "#94a3b8"}
+                fillOpacity={isDark ? 0.24 : 0.28}
+              />
+            ))}
+            {track.crossover.gasPaths.map((d, i) => (
+              <path
+                key={`gas-${i}`}
+                d={d}
+                fill="#facc15"
+                fillOpacity={isDark ? 0.45 : 0.55}
+              />
+            ))}
+            {track.crossover.nphiOverlayPoints && (
+              <polyline
+                fill="none"
+                stroke={isDark ? "#38bdf8" : "#1d4ed8"}
+                strokeWidth="1.5"
+                strokeDasharray="4 3"
+                vectorEffect="non-scaling-stroke"
+                points={track.crossover.nphiOverlayPoints}
+              />
+            )}
+          </>
+        ) : track.caliperWashout ? (
+          <>
+            {/* Bit Size Reference Line (8.5 in nominal) */}
+            <line
+              x1={track.caliperWashout.bitSizeX}
+              y1={0}
+              x2={track.caliperWashout.bitSizeX}
+              y2={svgHeight}
+              stroke={isDark ? "#94a3b8" : "#475569"}
+              strokeWidth="1"
+              strokeDasharray="4 4"
+              vectorEffect="non-scaling-stroke"
+              opacity={0.7}
+            />
+            {track.caliperWashout.washoutPaths.map((d, i) => (
+              <path
+                key={`wash-${i}`}
+                d={d}
+                fill="#f43f5e"
+                fillOpacity={isDark ? 0.36 : 0.30}
+              />
+            ))}
+            {track.caliperWashout.mudcakePaths.map((d, i) => (
+              <path
+                key={`mud-${i}`}
+                d={d}
+                fill="#f59e0b"
+                fillOpacity={isDark ? 0.28 : 0.24}
+              />
+            ))}
+          </>
+        ) : (
+          <>
+            {/* Standard Horizontal Gradient Area Fill (GR Lithology / RT Hydrocarbon / Generic) */}
+            {track.leftFillPaths.map((d, i) => (
+              <path key={`lf-${i}`} d={d} fill={`url(#${gradId})`} />
+            ))}
+            {/* Right-side Shale Baseline Fill for Gamma Ray */}
+            {track.fillSpec.rightFillColor &&
+              track.rightFillPaths.map((d, i) => (
+                <path
+                  key={`rf-${i}`}
+                  d={d}
+                  fill={track.fillSpec!.rightFillColor}
+                  fillOpacity={track.fillSpec!.rightFillOpacity ?? 0.15}
+                />
+              ))}
+          </>
+        )}
+      </>
+    );
+  };
+
+  // Compact Petrophysical Shading Legend Bar
+  const renderPetrophysicalLegend = (isDark: boolean) => {
+    if (!showColorFills) return null;
+    return (
+      <div
+        className={`flex flex-wrap items-center gap-x-4 gap-y-1.5 px-3 py-2 rounded-lg text-[10px] font-mono border ${
+          isDark
+            ? "bg-wellqc-panel/90 border-wellqc-border text-slate-300"
+            : "bg-slate-50 border-slate-300 text-slate-700 mb-2"
+        }`}
+      >
+        <span className={`font-bold uppercase tracking-wider flex items-center gap-1.5 ${isDark ? "text-cyan-400" : "text-slate-900"}`}>
+          <Palette className="w-3 h-3" />
+          <span>Petrophysical Shading:</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-3 h-2.5 rounded-xs bg-gradient-to-r from-yellow-400 via-lime-400 to-stone-500 border border-black/20" />
+          <span>GR: Clean Sand → Shale</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-3 h-2.5 rounded-xs bg-gradient-to-r from-blue-600 via-amber-500 to-red-500 border border-black/20" />
+          <span>RT: Brine → Hydrocarbon Pay</span>
+        </span>
+        {nphiCurveKey && (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-3 h-2.5 rounded-xs bg-yellow-400/80 border border-yellow-600/40" />
+            <span>RHOB-NPHI: Gas Crossover (Dashed NPHI)</span>
+          </span>
+        )}
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-3 h-2.5 rounded-xs bg-rose-500/70 border border-rose-600/40" />
+          <span>CALI: Washout (&gt;8.5&Prime; BS)</span>
+        </span>
+      </div>
+    );
+  };
+
   // Graphical Log Rendering
   const renderGraphLog = () => {
     const paneHeight = Math.min(svgHeight, VIEWPORT_HEIGHT);
@@ -993,6 +1248,9 @@ export function WellLogViewer({
 
           {/* Real-time Wireline Telemetry HUD */}
           <div className="mb-2">{renderTelemetryHudBar()}</div>
+
+          {/* Petrophysical Color Fill Legend */}
+          {renderPetrophysicalLegend(false)}
 
           {/* Unified Scroll Viewport: Enables full horizontal scrolling across all tracks & vertical windowed depth scrolling */}
           <div
@@ -1169,6 +1427,7 @@ export function WellLogViewer({
                         viewBox={`0 0 100 ${svgHeight}`}
                         preserveAspectRatio="none"
                       >
+                        {renderTrackSvgFills(track, false)}
                         <polyline
                           fill="none"
                           stroke={track.meta.colorPaper}
@@ -1284,6 +1543,9 @@ export function WellLogViewer({
       <div className="bg-wellqc-card border border-wellqc-border rounded-xl p-5 shadow-2xl space-y-4">
         {/* Real-time Wireline Telemetry HUD */}
         {renderTelemetryHudBar()}
+
+        {/* Petrophysical Color Fill Legend */}
+        {renderPetrophysicalLegend(true)}
 
         {selectedDepth !== null && (
           <div className="p-2.5 bg-cyan-500/10 border border-cyan-500/30 rounded-lg flex items-center justify-between text-xs font-mono text-cyan-300">
@@ -1407,6 +1669,7 @@ export function WellLogViewer({
                       viewBox={`0 0 100 ${svgHeight}`}
                       preserveAspectRatio="none"
                     >
+                      {renderTrackSvgFills(track, true)}
                       <polyline
                         fill="none"
                         stroke={track.meta.colorDark}
@@ -1751,11 +2014,39 @@ export function WellLogViewer({
               <Columns className="w-3.5 h-3.5" />
               <span>Split View</span>
             </button>
+
+            <button
+              onClick={() => handleLayoutModeChange("VIEW_3D")}
+              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${
+                layoutMode === "VIEW_3D"
+                  ? "bg-gradient-to-r from-cyan-400 to-emerald-400 text-slate-950 shadow-md shadow-cyan-500/25"
+                  : "text-slate-300 hover:text-cyan-300"
+              }`}
+              title="Inspect interactive 3D Borehole Cylinder & Caliper Mesh"
+            >
+              <Box className="w-3.5 h-3.5" />
+              <span>3D Borehole</span>
+            </button>
           </div>
 
-          {/* Zoom & Track Controls (For Graph View) */}
-          {layoutMode !== "TABLE" && (
-            <div className="flex items-center space-x-1 bg-wellqc-card border border-wellqc-border rounded-xl p-1">
+          {/* Zoom, Shading & Track Controls (For Graph & Split Views) */}
+          {(layoutMode === "GRAPH" || layoutMode === "SPLIT") && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowColorFills((prev) => !prev)}
+                className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl font-bold border transition-all text-xs ${
+                  showColorFills
+                    ? "bg-amber-500/15 border-amber-500/40 text-amber-300 shadow-sm"
+                    : "bg-wellqc-card border-wellqc-border text-slate-400 hover:text-white"
+                }`}
+                title="Toggle petrophysical lithology ramps, hydrocarbon shading, and NPHI-RHOB crossover fills"
+              >
+                <Palette className="w-3.5 h-3.5" />
+                <span>Color Fills</span>
+              </button>
+
+              <div className="flex items-center space-x-1 bg-wellqc-card border border-wellqc-border rounded-xl p-1">
               <button
                 onClick={() => setZoomLevel((z) => Math.min(z + 0.25, 3.0))}
                 className="p-1.5 text-slate-300 hover:text-cyan-400"
@@ -1778,6 +2069,7 @@ export function WellLogViewer({
                 <RotateCcw className="w-4 h-4" />
               </button>
             </div>
+            </>
           )}
         </div>
       </div>
@@ -1831,7 +2123,21 @@ export function WellLogViewer({
           anomalies={anomalies}
           isCompact={false}
           selectedDepth={selectedDepth}
-          onDepthSelect={(d) => setSelectedDepth(d)}
+          onDepthSelect={(d: number) => setSelectedDepth(d)}
+        />
+      )}
+
+      {/* 4. INTERACTIVE 3D BOREHOLE CYLINDER & CALIPER MESH MODE */}
+      {layoutMode === "VIEW_3D" && (
+        <Borehole3DViewer
+          wellName={wellName}
+          depthUnit={depthUnit}
+          startDepth={minDepth}
+          stopDepth={maxDepth}
+          curvesData={curvesData}
+          anomalies={anomalies}
+          selectedDepth={selectedDepth}
+          onDepthSelect={(d: number) => setSelectedDepth(d)}
         />
       )}
 

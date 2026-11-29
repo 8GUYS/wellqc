@@ -199,6 +199,7 @@ export function Borehole3DViewer({
   const [autoRotate, setAutoRotate] = useState<boolean>(true);
   const [radiusScale, setRadiusScale] = useState<number>(1.0);
   const [slicePercent, setSlicePercent] = useState<number>(35);
+  const [manualDepthInput, setManualDepthInput] = useState<string>("");
   const [webglError, setWebglError] = useState<string | null>(null);
 
   const fullMinDepth = depthArr[0] ?? startDepth ?? 0;
@@ -297,6 +298,33 @@ export function Borehole3DViewer({
       : null;
   const activeSlicePercent = externalSlicePct !== null ? externalSlicePct : slicePercent;
 
+  // Jump directly to a manually typed exact target depth
+  const handleJumpToManualDepth = () => {
+    const parsed = parseFloat(manualDepthInput);
+    if (!Number.isFinite(parsed)) return;
+    const clamped = Math.max(fullMinDepth, Math.min(fullMaxDepth, parsed));
+
+    // If outside current clipped focus window, expand window to include it
+    let nextWinMin = winMinDepth;
+    let nextWinMax = winMaxDepth;
+    if (clamped < clipStartDepth) {
+      const newTopPct = Math.max(0, ((clamped - fullMinDepth) / fullSpan) * 100);
+      setClipTopPct(newTopPct);
+      nextWinMin = clamped;
+    }
+    if (clamped > clipEndDepth) {
+      const newBotPct = Math.min(100, ((clamped - fullMinDepth) / fullSpan) * 100);
+      setClipBotPct(newBotPct);
+      nextWinMax = clamped;
+    }
+
+    const span = Math.max(1e-6, nextWinMax - nextWinMin);
+    const pct = Math.max(0, Math.min(100, ((clamped - nextWinMin) / span) * 100));
+    setSlicePercent(pct);
+    setManualDepthInput(clamped.toFixed(1));
+    onDepthSelect?.(clamped);
+  };
+
   // Compute live telemetry at current depth slicer position
   const sliceTelemetry = useMemo(() => {
     if (ringSamples.length === 0) return null;
@@ -309,13 +337,26 @@ export function Borehole3DViewer({
       (a) => ring.depth >= a.depthStart - 2 && ring.depth <= (a.depthEnd ?? a.depthStart) + 2
     );
     const washoutIn = ring.caliVal !== null ? ring.caliVal - ring.bitSizeVal : null;
+    const classification = classifyFormationAtDepth({
+      grVal: ring.grVal,
+      rtVal: ring.rtVal,
+      rhobVal: ring.rhobVal,
+      nphiVal: ring.nphiVal,
+      caliVal: ring.caliVal,
+      bitSizeVal: ring.bitSizeVal,
+    });
+    // Normal hydrostatic pore pressure reference (0.433 psi/ft or 1.421 psi/m)
+    const isMeters = depthUnit.toUpperCase().startsWith("M");
+    const estHydrostaticPsi = ring.tvd * (isMeters ? 1.4206 : 0.433);
 
     return {
       ...ring,
       anomalies: anomsAtDepth,
       washoutIn,
+      classification,
+      estHydrostaticPsi,
     };
-  }, [ringSamples, activeSlicePercent, anomalies]);
+  }, [ringSamples, activeSlicePercent, anomalies, depthUnit]);
 
   // Update slicer 3D ring Y and trajectory center smoothly
   useEffect(() => {
@@ -1195,10 +1236,26 @@ export function Borehole3DViewer({
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-[10px]">
-              <div>
-                <span className="text-slate-400 block mb-0.5">
-                  Top: <strong className="text-white">{clipStartDepth.toFixed(0)}</strong>
-                </span>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-slate-400">Top ({depthUnit}):</span>
+                  <input
+                    type="number"
+                    step="1"
+                    min={Math.floor(fullMinDepth)}
+                    max={Math.floor(clipEndDepth - 1)}
+                    value={Math.round(clipStartDepth)}
+                    onChange={(e) => {
+                      const v = parseFloat(e.target.value);
+                      if (Number.isFinite(v)) {
+                        const pct = Math.max(0, Math.min(clipBotPct - 2, ((v - fullMinDepth) / fullSpan) * 100));
+                        setClipTopPct(pct);
+                      }
+                    }}
+                    className="w-16 bg-wellqc-dark border border-wellqc-border rounded px-1.5 py-0.5 text-[10px] text-white font-bold text-right focus:outline-none focus:border-amber-400"
+                    title="Enter exact top focus depth"
+                  />
+                </div>
                 <input
                   type="range"
                   min={0}
@@ -1209,10 +1266,26 @@ export function Borehole3DViewer({
                   className="w-full accent-amber-400"
                 />
               </div>
-              <div>
-                <span className="text-slate-400 block mb-0.5">
-                  Base: <strong className="text-white">{clipEndDepth.toFixed(0)}</strong>
-                </span>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-slate-400">Base ({depthUnit}):</span>
+                  <input
+                    type="number"
+                    step="1"
+                    min={Math.ceil(clipStartDepth + 1)}
+                    max={Math.ceil(fullMaxDepth)}
+                    value={Math.round(clipEndDepth)}
+                    onChange={(e) => {
+                      const v = parseFloat(e.target.value);
+                      if (Number.isFinite(v)) {
+                        const pct = Math.max(clipTopPct + 2, Math.min(100, ((v - fullMinDepth) / fullSpan) * 100));
+                        setClipBotPct(pct);
+                      }
+                    }}
+                    className="w-16 bg-wellqc-dark border border-wellqc-border rounded px-1.5 py-0.5 text-[10px] text-white font-bold text-right focus:outline-none focus:border-amber-400"
+                    title="Enter exact base focus depth"
+                  />
+                </div>
                 <input
                   type="range"
                   min={Math.min(100, clipTopPct + 5)}
@@ -1317,34 +1390,79 @@ export function Borehole3DViewer({
             </label>
 
             <div className="space-y-1 pt-0.5">
-              <div className="flex justify-between text-[10px] text-slate-400">
+              <div className="flex items-center justify-between text-[10px] text-slate-400">
                 <span>Borehole Radius Scale</span>
-                <span className="text-cyan-300 font-bold">{radiusScale.toFixed(2)}x</span>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min={0.5}
+                    max={2.5}
+                    step={0.05}
+                    value={Number(radiusScale.toFixed(2))}
+                    onChange={(e) => {
+                      const v = parseFloat(e.target.value);
+                      if (Number.isFinite(v)) {
+                        setRadiusScale(Math.max(0.5, Math.min(2.5, v)));
+                      }
+                    }}
+                    className="w-14 bg-wellqc-dark border border-wellqc-border rounded px-1.5 py-0.5 text-[10px] text-cyan-300 font-bold text-right focus:outline-none focus:border-cyan-400"
+                    title="Type exact borehole radius multiplier (0.5x – 2.5x)"
+                  />
+                  <span className="text-cyan-300 font-bold">x</span>
+                </div>
               </div>
               <input
                 type="range"
                 min={0.6}
                 max={1.8}
                 step={0.05}
-                value={radiusScale}
+                value={Math.max(0.6, Math.min(1.8, radiusScale))}
                 onChange={(e) => setRadiusScale(parseFloat(e.target.value))}
                 className="w-full accent-cyan-400"
               />
             </div>
           </div>
 
-          {/* 5. Interactive Depth Horizon Slicer & Live Telemetry */}
+          {/* 5. Interactive Depth Horizon Slicer & Exact Target Depth Monitor */}
           <div className="space-y-2 pt-2 border-t border-wellqc-border/70">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold uppercase tracking-wider text-cyan-400 flex items-center gap-1.5">
                 <Crosshair className="w-3.5 h-3.5" />
-                <span>Depth Horizon Slicer</span>
+                <span>Depth Horizon Monitor</span>
               </span>
               {sliceTelemetry && (
                 <span className="text-white font-black">
                   {sliceTelemetry.depth.toFixed(1)} {depthUnit}
                 </span>
               )}
+            </div>
+
+            {/* Direct Exact Target Depth Entry */}
+            <div className="flex items-center gap-1.5">
+              <input
+                type="number"
+                step="0.5"
+                min={fullMinDepth}
+                max={fullMaxDepth}
+                value={manualDepthInput}
+                onChange={(e) => setManualDepthInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleJumpToManualDepth();
+                  }
+                }}
+                placeholder={`Type exact depth (${fullMinDepth.toFixed(0)}–${fullMaxDepth.toFixed(0)} ${depthUnit})`}
+                className="flex-1 bg-wellqc-dark border border-wellqc-border rounded-lg px-2.5 py-1.5 text-[11px] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+              />
+              <button
+                type="button"
+                onClick={handleJumpToManualDepth}
+                className="px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 font-bold text-[11px] transition-colors shrink-0"
+                title="Jump 3D horizon disc to this exact depth"
+              >
+                Monitor
+              </button>
             </div>
 
             <input
@@ -1356,8 +1474,10 @@ export function Borehole3DViewer({
               onChange={(e) => {
                 const pct = parseFloat(e.target.value);
                 setSlicePercent(pct);
+                const resolvedDepth = winMinDepth + (pct / 100) * winSpan;
+                setManualDepthInput(resolvedDepth.toFixed(1));
                 if (onDepthSelect) {
-                  onDepthSelect(winMinDepth + (pct / 100) * winSpan);
+                  onDepthSelect(resolvedDepth);
                 }
               }}
               className="w-full accent-cyan-400"
@@ -1365,6 +1485,24 @@ export function Borehole3DViewer({
 
             {sliceTelemetry && (
               <div className="p-3 rounded-xl bg-wellqc-dark border border-wellqc-border space-y-1.5 text-[11px]">
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-400">Rock / Facies:</span>
+                  <span className="font-bold truncate" style={{ color: sliceTelemetry.classification.lithologyColor }}>
+                    {sliceTelemetry.classification.lithology}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-400">Fluid / Pay:</span>
+                  <span className="font-bold truncate" style={{ color: sliceTelemetry.classification.fluidColor }}>
+                    {sliceTelemetry.classification.fluid}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-400">Est. Hydrostatic:</span>
+                  <span className="text-amber-300 font-bold">
+                    {Math.round(sliceTelemetry.estHydrostaticPsi).toLocaleString()} psi
+                  </span>
+                </div>
                 {useTrajectory && inclCurveKey && (
                   <div className="flex justify-between">
                     <span className="text-slate-400">TVD / MD:</span>

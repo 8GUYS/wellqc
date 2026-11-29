@@ -1124,6 +1124,17 @@ pre,
   color: #fda4af !important;
 }
 
+:is([data-theme="light"], [data-theme="apple-white"]) .dark-surface :is(.bg-wellqc-card, .bg-wellqc-panel, .bg-wellqc-dark) {
+  background-color: #0f172a !important;
+  border-color: #1e293b !important;
+}
+
+:is([data-theme="light"], [data-theme="apple-white"]) .dark-surface :is(input, select, textarea) {
+  background-color: #020617 !important;
+  color: #f8fafc !important;
+  border-color: #334155 !important;
+}
+
 /* Hide scrollbar for Chrome, Safari, and Opera */
 .no-scrollbar::-webkit-scrollbar {
   display: none;

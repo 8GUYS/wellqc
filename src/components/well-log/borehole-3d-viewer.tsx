@@ -49,6 +49,7 @@ export interface Borehole3DViewerProps {
   }[];
   selectedDepth?: number | null;
   onDepthSelect?: (depth: number) => void;
+  compact?: boolean;
 }
 
 const CYLINDER_HEIGHT = 18;
@@ -136,6 +137,7 @@ export function Borehole3DViewer({
   anomalies = [],
   selectedDepth,
   onDepthSelect,
+  compact = false,
 }: Borehole3DViewerProps) {
   const mountRef = useRef<HTMLDivElement>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -990,9 +992,13 @@ export function Borehole3DViewer({
       </div>
 
       {/* Main Split: 3D WebGL Viewport + Petrophysical Control Sidebar */}
-      <div className="grid grid-cols-1 lg:grid-cols-12">
+      <div className={compact ? "grid grid-cols-1" : "grid grid-cols-1 lg:grid-cols-12"}>
         {/* 3D Canvas Container */}
-        <div className="lg:col-span-8 relative bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950 min-h-[560px] lg:min-h-[650px]">
+        <div
+          className={`dark-surface ${
+            compact ? "min-h-[420px]" : "lg:col-span-8 min-h-[560px] lg:min-h-[650px]"
+          } relative bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950`}
+        >
           {webglError ? (
             <div className="absolute inset-0 flex items-center justify-center p-8 text-center">
               <div className="max-w-md space-y-2 font-mono text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 p-5 rounded-xl">
@@ -1002,7 +1008,12 @@ export function Borehole3DViewer({
               </div>
             </div>
           ) : (
-            <div ref={mountRef} className="w-full h-full min-h-[560px] lg:min-h-[650px] cursor-grab active:cursor-grabbing" />
+            <div
+              ref={mountRef}
+              className={`w-full h-full ${
+                compact ? "min-h-[420px]" : "min-h-[560px] lg:min-h-[650px]"
+              } cursor-grab active:cursor-grabbing`}
+            />
           )}
 
           {/* Top-Left Depth Extent & Ribbon Legend Badge */}
@@ -1157,7 +1168,13 @@ export function Borehole3DViewer({
         </div>
 
         {/* Right Controls & Live Horizon Telemetry Sidebar */}
-        <div className="lg:col-span-4 border-t lg:border-t-0 lg:border-l border-wellqc-border bg-wellqc-panel/70 p-4 sm:p-5 space-y-4 font-mono text-xs overflow-y-auto max-h-[650px]">
+        <div
+          className={`${
+            compact
+              ? "border-t max-h-[430px]"
+              : "lg:col-span-4 border-t lg:border-t-0 lg:border-l max-h-[650px]"
+          } border-wellqc-border bg-wellqc-panel/70 p-4 sm:p-5 space-y-4 font-mono text-xs overflow-y-auto`}
+        >
           {/* 1. Color Attribute Curve Selector */}
           <div className="space-y-1.5">
             <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">

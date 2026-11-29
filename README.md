@@ -47,11 +47,22 @@ WellQC+ is a full-stack cloud platform that automatically validates, cleans, sta
   - **Standard Vertical Scales & Curve Wrapping**: One-click `1:200`, `1:500`, and `1:1000` vertical wireline scales, off-scale backup curve wrapping, and scroll-isolated sticky headers/depth columns.
 - **Interactive 3D WebGL Borehole Viewer (`Three.js`)**:
   - 360° rotatable borehole cylinder colored by any selected curve across 4 petrophysical palettes (*Lithology*, *Hydrocarbon*, *Thermal*, *Viridis*).
-  - **Caliper Washout 3D Mesh**: Dynamically shapes the 3D cylinder radius from `CALI` vs. auto-detected `BS` (or selectable $17.5^{\prime\prime}/12.25^{\prime\prime}/8.5^{\prime\prime}/6.0^{\prime\prime}$ bit sizes) with a reference gauge wireframe.
+  - **Caliper Washout 3D Mesh**: Dynamically shapes the 3D cylinder radius from `CALI` vs. auto-detected `BS` (or selectable 17.5" / 12.25" / 8.5" / 6.0" bit sizes) with a reference gauge wireframe.
   - **Petrel-Style 3D Extruded Log Ribbons**: Radial `GR` (West) and `RT` (East) curve fins projecting off the borehole cylinder.
-  - **Live 3D Hover Inspection & Raycasting**: Hover anywhere on the borehole, ribbons, or red/amber **3D Anomaly Halo Rings** to inspect classified rock/facies (sand, shale, dense carbonate), fluid content (brine vs. hydrocarbon pay), borehole condition, and full anomaly diagnostics.
-  - **Depth Focus Window & Minimum Curvature 3D Trajectory**: Dual-range pay-zone clipping sliders and SPE Minimum Curvature 3D trajectory rendering (`INCL`/`AZIM`) with live `TVD/MD` readouts.
-- **Dynamic Track Selector & Dual Modes**: Multi-select curve dropdown with instant search, inline hot-swap, **Classic Paper** and **Dark Modern** modes, plus **Split View** and **Data Table** layouts.
+  - **Vertical Depth Scrollbar, Orbit/Drag-Pan & Macro Zoom**: Switch left-drag between 360° Orbit and vertical Drag-Pan, scroll top-to-bottom via the right-edge interactive depth rail (with clickable anomaly ticks), step through anomalies (`↑`/`↓`), or double-click any depth to zoom closely (`minDistance = 2.0`).
+  - **Docked Side Hover Inspector**: Compact left-docked HUD frame displays classified rock/facies, fluid content, borehole condition, hydrostatic pressure, and anomaly diagnostics without obstructing the center 3D borehole.
+  - **Live 3D Quality Engine Companion**: Glides smoothly alongside the Section 2 fix table on scroll, updates automatically as repairs are applied (with Before/After 3D toggle), and syncs bidirectionally—clicking any 3D anomaly halo highlights and scrolls straight to its matching fix card.
+  - **Depth Focus Window & Minimum Curvature 3D Trajectory**: Dual-range pay-zone clipping sliders + manual numeric depth inputs and SPE Minimum Curvature 3D trajectory rendering (`INCL`/`AZIM`) with live `TVD/MD` readouts.
+- **Dynamic Track Selector & Dual Modes**: Multi-select curve dropdown with instant search, inline hot-swap, **Classic Paper** and **Dark Modern** modes, `1:200`/`1:500`/`1:1000` vertical scales, plus **Split View** and **Data Table** layouts.
+
+### 🏢 Company Workspaces (Organization Multi-Tenancy)
+- **Shared Operator Workspaces (`Organization`)**: Invited engineers from the same operating company automatically join the same Company Workspace, sharing well assets, 3D borehole dossiers, QA audits, analytics, and custom API RP 66 alias dictionaries—while solo accounts remain strictly isolated.
+- **Role-Based Seat Governance (`ORG_ADMIN` / `MEMBER`)**: First member (or workspace creator) receives `ORG_ADMIN` privileges to invite teammates (`/api/organization/invite`) within the workspace's seat cap, copy 1-click onboarding links, and manage team membership from the **Company Workspace** tab in `/profile`.
+- **Active Workspace Context**: Displays the active operator workspace badge in the workstation header and seamlessly migrates existing solo wells and custom aliases when creating a new Company Workspace (`/api/organization/create`).
+
+### 📱 Mobile-First Workstation & Context-Aware Tour Guide
+- **One-Handed Mobile Bottom Navigation**: Fixed mobile quick-nav bar (`Upload`, `Wells`, `QA 3D`, `Reports`, `More`) with safe-area padding, expanded full-width mobile drawer, and touch-safe (`touch-none`) 3D WebGL controls.
+- **Context-Aware WellQC+ Tour Guide**: Launches directly on the module matching the user's current route (`/upload`, `/wells`, `/standardisation`, `/qa-engine`, `/reports`, `/pricing`), featuring Framer Motion transitions and an interactive **3D Borehole & Facies mini-simulator**.
 
 ### 🚀 Streamlined Data Upload Flow & Database Auto-Persistence
 - **Direct Post-Auth Focus**: User login, registration, and email verification immediately route directly to the Data Upload workstation (`/upload`).

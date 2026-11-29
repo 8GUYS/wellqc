@@ -1548,55 +1548,43 @@ export function Borehole3DViewer({
             </div>
           </div>
 
-          {/* Live 3D Hover Tooltip: Lithology (Sand / Shale / Rock), Fluid (Water / Pay) & Anomaly Diagnostics */}
+          {/* Docked Side Hover Inspector Frame (anchored left so it never blocks the 3D borehole) */}
           {hoverInfo && (
-            <div
-              className="absolute z-30 pointer-events-none w-72 bg-slate-950/95 backdrop-blur-xl border border-cyan-500/40 rounded-2xl shadow-2xl p-3.5 font-mono text-[11px] space-y-2.5"
-              style={{
-                left: `${Math.min(
-                  Math.max(12, hoverInfo.x + 18),
-                  Math.max(12, (hoverInfo.containerW || 640) - 304)
-                )}px`,
-                top: `${Math.min(
-                  Math.max(12, hoverInfo.y - 20),
-                  Math.max(12, (hoverInfo.containerH || 580) - 240)
-                )}px`,
-              }}
-            >
+            <div className="absolute top-14 sm:top-16 left-3 z-30 pointer-events-none w-48 sm:w-52 max-h-[58%] overflow-hidden bg-slate-950/92 backdrop-blur-xl border border-cyan-500/40 rounded-xl shadow-2xl p-2.5 font-mono text-[10px] space-y-1.5 animate-in fade-in duration-100">
               {/* Header Depth */}
-              <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
-                <div className="flex items-center gap-1.5 text-cyan-400 font-black text-xs">
-                  <Crosshair className="w-3.5 h-3.5" />
+              <div className="flex items-center justify-between gap-1 border-b border-slate-800 pb-1">
+                <div className="flex items-center gap-1 text-cyan-400 font-black text-[11px] truncate">
+                  <Crosshair className="w-3 h-3 shrink-0" />
                   <span>{hoverInfo.ring.depth.toFixed(1)} {depthUnit}</span>
                 </div>
                 {hoverInfo.hoveredAnomaly ? (
-                  <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[9px] font-black uppercase">
-                    {onAnomalyClick ? "Click to Highlight" : "ANOMALY RING"}
+                  <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[8px] font-black uppercase shrink-0">
+                    {onAnomalyClick ? "Click Fix" : "ANOMALY"}
                   </span>
                 ) : (
-                  <span className="text-[9px] text-slate-400">Click to Lock Depth</span>
+                  <span className="text-[8px] text-slate-400 shrink-0">Click Lock</span>
                 )}
               </div>
 
-              {/* Highlighted Anomaly Diagnostic Banner (when hovering an anomaly ring or anomalous interval) */}
+              {/* Highlighted Anomaly Diagnostic Banner (compact) */}
               {(hoverInfo.hoveredAnomaly || hoverInfo.overlappingAnomalies.length > 0) && (() => {
                 const anom = hoverInfo.hoveredAnomaly || hoverInfo.overlappingAnomalies[0];
                 const isCrit = anom.severity === "CRITICAL";
                 return (
                   <div
-                    className={`p-2 rounded-xl border space-y-1 ${isCrit
+                    className={`p-1.5 rounded-lg border space-y-0.5 ${isCrit
                       ? "bg-rose-500/15 border-rose-500/40 text-rose-200"
                       : "bg-amber-500/15 border-amber-500/40 text-amber-200"
                       }`}
                   >
-                    <div className="flex items-center justify-between gap-1 text-[10px] font-black uppercase">
+                    <div className="flex items-center justify-between gap-1 text-[9px] font-black uppercase">
                       <span className="flex items-center gap-1 truncate">
-                        <AlertTriangle className="w-3 h-3 shrink-0" />
-                        <span>{anom.anomalyType.replace(/_/g, " ")}</span>
+                        <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                        <span className="truncate">{anom.anomalyType.replace(/_/g, " ")}</span>
                       </span>
                       <span className="shrink-0 opacity-80">{anom.curveMnemonic}</span>
                     </div>
-                    <p className="text-[10px] font-sans leading-snug text-slate-200">
+                    <p className="text-[9px] font-sans leading-tight text-slate-200 line-clamp-2">
                       {anom.description}
                     </p>
                   </div>
@@ -1604,25 +1592,25 @@ export function Borehole3DViewer({
               })()}
 
               {/* Petrophysical Facies & Fluid Interpretation */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-400 text-[10px]">Rock / Facies:</span>
-                  <span className="flex items-center gap-1.5 font-bold text-right truncate" style={{ color: hoverInfo.classification.lithologyColor }}>
-                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: hoverInfo.classification.lithologyColor }} />
+              <div className="space-y-1 text-[9.5px]">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-slate-400 shrink-0">Rock:</span>
+                  <span className="flex items-center gap-1 font-bold text-right truncate" style={{ color: hoverInfo.classification.lithologyColor }}>
+                    <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: hoverInfo.classification.lithologyColor }} />
                     <span className="truncate">{hoverInfo.classification.lithology}</span>
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-400 text-[10px]">Fluid Content:</span>
-                  <span className="flex items-center gap-1.5 font-bold text-right truncate" style={{ color: hoverInfo.classification.fluidColor }}>
-                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: hoverInfo.classification.fluidColor }} />
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-slate-400 shrink-0">Fluid:</span>
+                  <span className="flex items-center gap-1 font-bold text-right truncate" style={{ color: hoverInfo.classification.fluidColor }}>
+                    <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: hoverInfo.classification.fluidColor }} />
                     <span className="truncate">{hoverInfo.classification.fluid}</span>
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-400 text-[10px]">Borehole:</span>
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-slate-400 shrink-0">Hole:</span>
                   <span className="font-bold text-right truncate" style={{ color: hoverInfo.classification.boreholeColor }}>
                     {hoverInfo.classification.boreholeState}
                   </span>
@@ -1630,35 +1618,35 @@ export function Borehole3DViewer({
               </div>
 
               {/* Multi-Curve Readings Grid */}
-              <div className="grid grid-cols-2 gap-x-3 gap-y-1 pt-1.5 border-t border-slate-800 text-[10px]">
+              <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 pt-1 border-t border-slate-800 text-[9px]">
                 {hoverInfo.ring.grVal !== null && (
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">GR:</span>
-                    <span className="text-yellow-300 font-bold">{hoverInfo.ring.grVal.toFixed(1)} gAPI</span>
+                  <div className="flex justify-between gap-1">
+                    <span className="text-slate-400">GR</span>
+                    <span className="text-yellow-300 font-bold">{hoverInfo.ring.grVal.toFixed(1)}</span>
                   </div>
                 )}
                 {hoverInfo.ring.rtVal !== null && (
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">RT:</span>
-                    <span className="text-rose-300 font-bold">{hoverInfo.ring.rtVal.toFixed(2)} Ω·m</span>
+                  <div className="flex justify-between gap-1">
+                    <span className="text-slate-400">RT</span>
+                    <span className="text-rose-300 font-bold">{hoverInfo.ring.rtVal.toFixed(1)}</span>
                   </div>
                 )}
                 {hoverInfo.ring.rhobVal !== null && (
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">RHOB:</span>
-                    <span className="text-amber-300 font-bold">{hoverInfo.ring.rhobVal.toFixed(2)} g/cc</span>
+                  <div className="flex justify-between gap-1">
+                    <span className="text-slate-400">RHOB</span>
+                    <span className="text-amber-300 font-bold">{hoverInfo.ring.rhobVal.toFixed(2)}</span>
                   </div>
                 )}
                 {hoverInfo.ring.nphiVal !== null && (
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">NPHI:</span>
+                  <div className="flex justify-between gap-1">
+                    <span className="text-slate-400">NPHI</span>
                     <span className="text-sky-300 font-bold">{hoverInfo.ring.nphiVal.toFixed(2)}</span>
                   </div>
                 )}
                 {hoverInfo.ring.caliVal !== null && (
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">CALI:</span>
-                    <span className="text-purple-300 font-bold">{hoverInfo.ring.caliVal.toFixed(2)} in</span>
+                  <div className="flex justify-between gap-1">
+                    <span className="text-slate-400">CALI</span>
+                    <span className="text-purple-300 font-bold">{hoverInfo.ring.caliVal.toFixed(2)}</span>
                   </div>
                 )}
               </div>

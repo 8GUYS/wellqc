@@ -1688,13 +1688,13 @@ export default function QAEngineWorkspace() {
         <div
           className={
             hasSelectedWell && show3DCompanion
-              ? "grid grid-cols-1 xl:grid-cols-12 gap-5 items-start"
+              ? "grid grid-cols-1 lg:grid-cols-12 gap-5 items-start"
               : "space-y-5"
           }
         >
         <section
           className={`${
-            hasSelectedWell && show3DCompanion ? "xl:col-span-7" : ""
+            hasSelectedWell && show3DCompanion ? "lg:col-span-7" : ""
           } bg-wellqc-panel border border-wellqc-border rounded-2xl p-3.5 sm:p-5 space-y-4`}
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-wellqc-border/60 pb-3">
@@ -2219,9 +2219,9 @@ export default function QAEngineWorkspace() {
           </div>
         </section>
 
-        {/* Live 3D Borehole Companion Panel — updates automatically as fixes are applied */}
+        {/* Live 3D Borehole Companion Panel — smoothly glides with scroll & clicked anomalies */}
         {hasSelectedWell && show3DCompanion && live3DState.curvesData.depth.length >= 2 && (
-          <aside className="xl:col-span-5 xl:sticky xl:top-20 space-y-3">
+          <aside className="lg:col-span-5 lg:sticky lg:top-16 lg:max-h-[calc(100vh-5rem)] lg:overflow-y-auto custom-scrollbar space-y-3 rounded-2xl">
             <div className="bg-wellqc-panel border border-wellqc-border rounded-2xl p-3.5 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">

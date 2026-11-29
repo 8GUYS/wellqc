@@ -144,7 +144,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           onLogout={handleLogout}
           onToggleMobileNav={() => setMobileNavOpen((prev) => !prev)}
         />
-        <main className="flex-1 p-3 sm:p-4 md:p-5 pb-20 md:pb-5 overflow-y-auto bg-wellqc-dark">
+        <main className="flex-1 p-3 sm:p-4 md:p-5 pb-20 md:pb-5 bg-wellqc-dark">
           {children}
         </main>
       </div>

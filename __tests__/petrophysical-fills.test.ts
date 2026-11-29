@@ -2,6 +2,8 @@ import {
   buildAreaFillPaths,
   buildCaliperWashoutPaths,
   buildDensityNeutronCrossover,
+  buildWrappedCurveSegments,
+  getLogSubDecadePositions,
   getTrackFillSpec,
   isValidSample,
 } from "@/components/well-log/petrophysical-fills";
@@ -70,5 +72,22 @@ describe("Petrophysical Fill & Crossover Geometry", () => {
     expect(res.gasPaths.length).toBeGreaterThanOrEqual(1);
     expect(res.shalePaths.length).toBeGreaterThanOrEqual(1);
     expect(res.nphiOverlayPoints.split(" ").length).toBe(4);
+  });
+
+  test("getLogSubDecadePositions computes monotonic 4-decade API gridlines", () => {
+    const lines = getLogSubDecadePositions(0.2, 2000);
+    expect(lines.length).toBeGreaterThan(25);
+    expect(lines[0].x).toBeGreaterThan(0);
+    expect(lines[lines.length - 1].x).toBeLessThan(100);
+    expect(lines.some((l) => l.isMajor)).toBe(true);
+  });
+
+  test("buildWrappedCurveSegments wraps off-scale GR peaks (>150 GAPI) onto backup trace", () => {
+    const depths = [100, 101, 102, 103, 104];
+    const gr = [90, 180, 210, 110, 100];
+    const wrapped = buildWrappedCurveSegments(gr, depths, depthY, 0, 150, false, 0, 4);
+    expect(wrapped).toHaveLength(1);
+    // 180 -> 30 (20.0%), 210 -> 60 (40.0%)
+    expect(wrapped[0]).toBe("20.0,101.0 40.0,102.0");
   });
 });

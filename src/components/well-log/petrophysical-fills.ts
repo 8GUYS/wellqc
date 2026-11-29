@@ -345,3 +345,78 @@ export function buildDensityNeutronCrossover(
     nphiOverlayPoints: overlayPts.join(" "),
   };
 }
+
+/**
+ * Computes true API RP 31 logarithmic sub-decade X positions (0..100%)
+ * for a 4-decade resistivity track (e.g. 0.2 -> 2000 ohm.m).
+ */
+export function getLogSubDecadePositions(
+  minVal: number = 0.2,
+  maxVal: number = 2000
+): { x: number; isMajor: boolean }[] {
+  const safeMin = Math.max(0.01, minVal);
+  const safeMax = Math.max(safeMin * 10, maxVal);
+  const logMin = Math.log10(safeMin);
+  const logMax = Math.log10(safeMax);
+  const span = logMax - logMin;
+  if (span <= 0) return [];
+
+  const lines: { x: number; isMajor: boolean }[] = [];
+  const startExp = Math.floor(logMin);
+  const endExp = Math.ceil(logMax);
+
+  for (let exp = startExp; exp <= endExp; exp++) {
+    const base = Math.pow(10, exp);
+    for (let mult = 1; mult <= 9; mult++) {
+      const val = base * mult;
+      if (val <= safeMin || val >= safeMax) continue;
+      const x = ((Math.log10(val) - logMin) / span) * 100;
+      lines.push({ x, isMajor: mult === 1 || mult === 2 });
+    }
+  }
+  return lines;
+}
+
+/**
+ * Builds API RP 31 off-scale wrapped backup curve segments when a linear curve
+ * exceeds `maxVal` (e.g. GR > 150 GAPI wraps back onto 0..100% as a 150-300 GAPI backup trace).
+ */
+export function buildWrappedCurveSegments(
+  series: number[],
+  depthArr: number[],
+  mapDepthToY: (depth: number) => number,
+  minVal: number,
+  maxVal: number,
+  isLogScale: boolean,
+  startIdx: number,
+  endIdx: number
+): string[] {
+  if (isLogScale) return [];
+  const span = maxVal - minVal;
+  if (span <= 0) return [];
+
+  const segments: string[] = [];
+  let current: string[] = [];
+
+  const flush = () => {
+    if (current.length >= 2) {
+      segments.push(current.join(" "));
+    }
+    current = [];
+  };
+
+  for (let idx = startIdx; idx <= endIdx && idx < series.length && idx < depthArr.length; idx++) {
+    const val = series[idx];
+    if (isValidSample(val) && val > maxVal) {
+      const wrappedVal = minVal + ((val - maxVal) % span);
+      const x = Math.max(0, Math.min(100, ((wrappedVal - minVal) / span) * 100));
+      const y = mapDepthToY(depthArr[idx]);
+      current.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+    } else {
+      flush();
+    }
+  }
+  flush();
+
+  return segments;
+}

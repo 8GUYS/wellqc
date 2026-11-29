@@ -1,5 +1,6 @@
 import {
   buildBoreholeRingSamples,
+  computeMinimumCurvaturePath,
   computeRingRadius,
   getDefaultPaletteForCurve,
   normalizeCurveSample,
@@ -52,5 +53,47 @@ describe("3D Borehole Cylinder & Caliper Mesh Utilities", () => {
     expect(rings[0].depth).toBe(1000);
     expect(rings[rings.length - 1].depth).toBe(depths[n - 1]);
     expect(rings[0].radius).toBeGreaterThan(1.25);
+  });
+
+  test("computeMinimumCurvaturePath computes true TVD and lateral displacement for deviated wells", () => {
+    const depths = [1000, 1100, 1200];
+    const incl = [0, 30, 60];
+    const azim = [90, 90, 90]; // Due East
+    const traj = computeMinimumCurvaturePath(depths, incl, azim);
+    expect(traj).toHaveLength(3);
+    expect(traj[2].tvd).toBeLessThan(1200);
+    expect(traj[2].easting).toBeGreaterThan(50);
+  });
+
+  test("buildBoreholeRingSamples clips depth window and attaches GR/RT ribbon values", () => {
+    const depths = Array.from({ length: 100 }, (_, i) => 2000 + i);
+    const gr = depths.map(() => 60);
+    const rt = depths.map(() => 20);
+    const bs = depths.map(() => 12.25);
+    const cali = depths.map(() => 12.25);
+
+    const rings = buildBoreholeRingSamples({
+      depthArr: depths,
+      attrSeries: gr,
+      caliSeries: cali,
+      bitSizeSeries: bs,
+      grSeries: gr,
+      rtSeries: rt,
+      minVal: 0,
+      maxVal: 150,
+      isLogScale: false,
+      baseRadius: 1.2,
+      nominalBitSize: 8.5,
+      useCaliperMesh: true,
+      clipStartDepth: 2020,
+      clipEndDepth: 2050,
+      maxRings: 100,
+    });
+    expect(rings[0].depth).toBe(2020);
+    expect(rings[rings.length - 1].depth).toBe(2050);
+    expect(rings[0].bitSizeVal).toBe(12.25);
+    expect(rings[0].radius).toBeCloseTo(1.2, 3);
+    expect(rings[0].grNorm).toBeCloseTo(0.4, 3);
+    expect(rings[0].rtNorm).toBeCloseTo(0.5, 3);
   });
 });

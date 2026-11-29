@@ -14,6 +14,7 @@ import {
   SlidersHorizontal,
   Eye,
   Compass,
+  Scissors,
 } from "lucide-react";
 import { STANDARD_CURVES, standardiseMnemonic } from "@/lib/las/standardiser";
 import { isValidSample } from "./petrophysical-fills";
@@ -21,6 +22,7 @@ import {
   COLOR_PALETTES,
   ColorPaletteId,
   buildBoreholeRingSamples,
+  computeMinimumCurvaturePath,
   getDefaultPaletteForCurve,
   sampleColorMap,
 } from "./borehole-3d-utils";
@@ -48,8 +50,8 @@ export interface Borehole3DViewerProps {
 
 const CYLINDER_HEIGHT = 18;
 const RADIAL_SEGMENTS = 48;
-const BASE_RADIUS = 1.25;
-const NOMINAL_BIT_SIZE = 8.5;
+const BASE_RADIUS = 1.2;
+const STANDARD_BIT_SIZES = [17.5, 12.25, 8.5, 6.0];
 
 function getCurveRange(mnemonic: string, category: string, series: number[]) {
   const m = mnemonic.toUpperCase();
@@ -80,6 +82,35 @@ function getCurveRange(mnemonic: string, category: string, series: number[]) {
   return { minVal: 0, maxVal: 100, isLogScale: false };
 }
 
+/** Creates a crisp canvas-textured 3D sprite label for depth axis ticks. */
+function createDepthSprite(text: string): { sprite: THREE.Sprite; texture: THREE.CanvasTexture; material: THREE.SpriteMaterial } {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(6, 10, 244, 44, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#e2e8f0";
+    ctx.font = "bold 24px monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, 128, 33);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.needsUpdate = true;
+  const material = new THREE.SpriteMaterial({ map: texture, transparent: true });
+  const sprite = new THREE.Sprite(material);
+  sprite.scale.set(2.8, 0.7, 1);
+  return { sprite, texture, material };
+}
+
 export function Borehole3DViewer({
   wellName,
   depthUnit,
@@ -95,6 +126,10 @@ export function Borehole3DViewer({
   const controlsRef = useRef<OrbitControls | null>(null);
   const slicerGroupRef = useRef<THREE.Group | null>(null);
   const autoRotateRef = useRef<boolean>(true);
+  const onDepthSelectRef = useRef(onDepthSelect);
+  useEffect(() => {
+    onDepthSelectRef.current = onDepthSelect;
+  }, [onDepthSelect]);
 
   const depthArr = useMemo(() => curvesData.depth || [], [curvesData.depth]);
   const curveKeys = useMemo(
@@ -105,22 +140,25 @@ export function Borehole3DViewer({
     [curvesData.curves]
   );
 
-  // Detect default color curve (prefer GR -> RT -> RHOB -> first available)
-  const defaultCurveKey = useMemo(() => {
-    const findByStd = (std: string) =>
-      curveKeys.find((k) => standardiseMnemonic(k).standardMnemonic === std);
-    return findByStd("GR") || findByStd("RT") || findByStd("RHOB") || curveKeys[0] || "";
-  }, [curveKeys]);
+  // Detect key petrophysical curves automatically
+  const findKey = (targets: string[], cat?: string) =>
+    curveKeys.find((k) => {
+      const std = standardiseMnemonic(k);
+      return (
+        targets.includes(std.standardMnemonic.toUpperCase()) ||
+        targets.includes(k.trim().toUpperCase()) ||
+        (cat ? std.category === cat : false)
+      );
+    }) || null;
 
-  // Detect Caliper curve for 3D washout geometry
-  const caliCurveKey = useMemo(() => {
-    return (
-      curveKeys.find((k) => {
-        const std = standardiseMnemonic(k);
-        return std.standardMnemonic === "CALI" || std.category === "CALIPER";
-      }) || null
-    );
-  }, [curveKeys]);
+  const grCurveKey = useMemo(() => findKey(["GR"], "GAMMA"), [curveKeys]);
+  const rtCurveKey = useMemo(() => findKey(["RT", "ILD", "LLD"], "RESISTIVITY"), [curveKeys]);
+  const caliCurveKey = useMemo(() => findKey(["CALI", "CAL"], "CALIPER"), [curveKeys]);
+  const bsCurveKey = useMemo(() => findKey(["BS", "BIT", "BITSIZE"]), [curveKeys]);
+  const inclCurveKey = useMemo(() => findKey(["INCL", "DEV", "DEVI", "INC"]), [curveKeys]);
+  const azimCurveKey = useMemo(() => findKey(["AZIM", "AZI", "HAZI"]), [curveKeys]);
+
+  const defaultCurveKey = grCurveKey || rtCurveKey || curveKeys[0] || "";
 
   const [activeCurveKey, setActiveCurveKey] = useState<string>(defaultCurveKey);
   const resolvedCurveKey = curveKeys.includes(activeCurveKey) ? activeCurveKey : defaultCurveKey;
@@ -132,13 +170,27 @@ export function Borehole3DViewer({
   const activePalette: ColorPaletteId =
     paletteOverride || getDefaultPaletteForCurve(activeStd.standardMnemonic, activeStd.category);
 
+  const [nominalBitSize, setNominalBitSize] = useState<number>(8.5);
   const [useCaliperMesh, setUseCaliperMesh] = useState<boolean>(Boolean(caliCurveKey));
   const [showBitReference, setShowBitReference] = useState<boolean>(true);
+  const [showLogRibbons, setShowLogRibbons] = useState<boolean>(Boolean(grCurveKey || rtCurveKey));
   const [showAnomalies, setShowAnomalies] = useState<boolean>(true);
+  const [useTrajectory, setUseTrajectory] = useState<boolean>(Boolean(inclCurveKey));
   const [autoRotate, setAutoRotate] = useState<boolean>(true);
   const [radiusScale, setRadiusScale] = useState<number>(1.0);
   const [slicePercent, setSlicePercent] = useState<number>(35);
   const [webglError, setWebglError] = useState<string | null>(null);
+
+  const fullMinDepth = depthArr[0] ?? startDepth ?? 0;
+  const fullMaxDepth = depthArr[depthArr.length - 1] ?? stopDepth ?? 1000;
+  const fullSpan = Math.max(1e-6, fullMaxDepth - fullMinDepth);
+
+  // Depth Focus Window (0..100%)
+  const [clipTopPct, setClipTopPct] = useState<number>(0);
+  const [clipBotPct, setClipBotPct] = useState<number>(100);
+  const clipStartDepth = fullMinDepth + (clipTopPct / 100) * fullSpan;
+  const clipEndDepth = fullMinDepth + (clipBotPct / 100) * fullSpan;
+  const isClipped = clipTopPct > 0 || clipBotPct < 100;
 
   useEffect(() => {
     autoRotateRef.current = autoRotate;
@@ -147,50 +199,80 @@ export function Borehole3DViewer({
     }
   }, [autoRotate]);
 
-  const minDepth = depthArr[0] ?? startDepth ?? 0;
-  const maxDepth = depthArr[depthArr.length - 1] ?? stopDepth ?? 1000;
-  const depthSpan = Math.max(1e-6, maxDepth - minDepth);
-
-  // Sync external selectedDepth into slicer if provided
-  useEffect(() => {
-    if (selectedDepth !== null && selectedDepth !== undefined && depthSpan > 0) {
-      const pct = Math.max(0, Math.min(100, ((selectedDepth - minDepth) / depthSpan) * 100));
-      setSlicePercent(pct);
-    }
-  }, [selectedDepth, minDepth, depthSpan]);
-
   const activeSeries = useMemo(
     () => (resolvedCurveKey ? curvesData.curves[resolvedCurveKey] || [] : []),
     [curvesData.curves, resolvedCurveKey]
   );
 
-  const caliSeries = useMemo(
-    () => (caliCurveKey ? curvesData.curves[caliCurveKey] : undefined),
-    [curvesData.curves, caliCurveKey]
-  );
+  const trajectory = useMemo(() => {
+    if (!inclCurveKey) return undefined;
+    return computeMinimumCurvaturePath(
+      depthArr,
+      curvesData.curves[inclCurveKey],
+      azimCurveKey ? curvesData.curves[azimCurveKey] : undefined
+    );
+  }, [depthArr, curvesData.curves, inclCurveKey, azimCurveKey]);
 
   const { minVal, maxVal, isLogScale } = useMemo(
     () => getCurveRange(activeStd.standardMnemonic, activeStd.category, activeSeries),
     [activeStd, activeSeries]
   );
 
-  // Build downsampled 3D ring samples
+  // Build 3D rings for the active depth focus window
   const ringSamples = useMemo(
     () =>
-      buildBoreholeRingSamples(
+      buildBoreholeRingSamples({
         depthArr,
-        activeSeries,
-        caliSeries,
+        attrSeries: activeSeries,
+        caliSeries: caliCurveKey ? curvesData.curves[caliCurveKey] : undefined,
+        bitSizeSeries: bsCurveKey ? curvesData.curves[bsCurveKey] : undefined,
+        grSeries: grCurveKey ? curvesData.curves[grCurveKey] : undefined,
+        rtSeries: rtCurveKey ? curvesData.curves[rtCurveKey] : undefined,
+        trajectory,
+        useTrajectory: useTrajectory && Boolean(inclCurveKey),
         minVal,
         maxVal,
         isLogScale,
-        BASE_RADIUS * radiusScale,
-        NOMINAL_BIT_SIZE,
-        useCaliperMesh && Boolean(caliCurveKey),
-        320
-      ),
-    [depthArr, activeSeries, caliSeries, minVal, maxVal, isLogScale, radiusScale, useCaliperMesh, caliCurveKey]
+        baseRadius: BASE_RADIUS * radiusScale,
+        nominalBitSize,
+        useCaliperMesh: useCaliperMesh && Boolean(caliCurveKey),
+        clipStartDepth,
+        clipEndDepth,
+        maxRings: 360,
+      }),
+    [
+      depthArr,
+      activeSeries,
+      caliCurveKey,
+      bsCurveKey,
+      grCurveKey,
+      rtCurveKey,
+      curvesData.curves,
+      trajectory,
+      useTrajectory,
+      inclCurveKey,
+      minVal,
+      maxVal,
+      isLogScale,
+      radiusScale,
+      nominalBitSize,
+      useCaliperMesh,
+      clipStartDepth,
+      clipEndDepth,
+    ]
   );
+
+  const winMinDepth = ringSamples[0]?.depth ?? fullMinDepth;
+  const winMaxDepth = ringSamples[ringSamples.length - 1]?.depth ?? fullMaxDepth;
+  const winSpan = Math.max(1e-6, winMaxDepth - winMinDepth);
+
+  // Sync external selectedDepth into slicer if within active window
+  useEffect(() => {
+    if (selectedDepth !== null && selectedDepth !== undefined && winSpan > 0) {
+      const pct = Math.max(0, Math.min(100, ((selectedDepth - winMinDepth) / winSpan) * 100));
+      setSlicePercent(pct);
+    }
+  }, [selectedDepth, winMinDepth, winSpan]);
 
   // Compute live telemetry at current depth slicer position
   const sliceTelemetry = useMemo(() => {
@@ -203,8 +285,7 @@ export function Borehole3DViewer({
     const anomsAtDepth = anomalies.filter(
       (a) => ring.depth >= a.depthStart - 2 && ring.depth <= (a.depthEnd ?? a.depthStart) + 2
     );
-    const washoutIn =
-      ring.caliVal !== null ? ring.caliVal - NOMINAL_BIT_SIZE : null;
+    const washoutIn = ring.caliVal !== null ? ring.caliVal - ring.bitSizeVal : null;
 
     return {
       ...ring,
@@ -213,13 +294,17 @@ export function Borehole3DViewer({
     };
   }, [ringSamples, slicePercent, anomalies]);
 
-  // Update slicer 3D ring Y position smoothly without rebuilding the borehole mesh
+  // Update slicer 3D ring Y and trajectory center smoothly
   useEffect(() => {
-    if (slicerGroupRef.current) {
+    if (slicerGroupRef.current && ringSamples.length > 0) {
       const y = CYLINDER_HEIGHT / 2 - (slicePercent / 100) * CYLINDER_HEIGHT;
-      slicerGroupRef.current.position.y = y;
+      const idx = Math.min(
+        ringSamples.length - 1,
+        Math.max(0, Math.round((slicePercent / 100) * (ringSamples.length - 1)))
+      );
+      slicerGroupRef.current.position.set(ringSamples[idx].centerX, y, ringSamples[idx].centerZ);
     }
-  }, [slicePercent]);
+  }, [slicePercent, ringSamples]);
 
   // Build & maintain Three.js WebGL scene
   useEffect(() => {
@@ -248,30 +333,32 @@ export function Borehole3DViewer({
 
     const scene = new THREE.Scene();
 
-    const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 200);
-    camera.position.set(11, 4, 17);
+    const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 220);
+    camera.position.set(12, 4, 18);
     cameraRef.current = camera;
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
     controls.minDistance = 4;
-    controls.maxDistance = 42;
+    controls.maxDistance = 46;
     controls.autoRotate = autoRotateRef.current;
-    controls.autoRotateSpeed = 1.1;
+    controls.autoRotateSpeed = 1.0;
     controlsRef.current = controls;
 
     // 3-Point Petrophysical Studio Lighting
-    scene.add(new THREE.AmbientLight(0xffffff, 0.65));
+    scene.add(new THREE.AmbientLight(0xffffff, 0.68));
     const keyLight = new THREE.DirectionalLight(0xffffff, 1.15);
-    keyLight.position.set(10, 14, 12);
+    keyLight.position.set(12, 16, 14);
     scene.add(keyLight);
 
     const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.6);
-    rimLight.position.set(-10, -6, -12);
+    rimLight.position.set(-12, -6, -12);
     scene.add(rimLight);
 
     scene.add(new THREE.HemisphereLight(0xe0f2fe, 0x0f172a, 0.45));
+
+    const disposables: { dispose: () => void }[] = [];
 
     // --- 1. Borehole Cylindrical Vertex-Colored Mesh ---
     const numRings = ringSamples.length;
@@ -293,9 +380,9 @@ export function Borehole3DViewer({
       for (let s = 0; s <= RADIAL_SEGMENTS; s++) {
         const theta = (s / RADIAL_SEGMENTS) * Math.PI * 2;
         const idx = r * stride + s;
-        positions[idx * 3] = Math.cos(theta) * rad;
+        positions[idx * 3] = sample.centerX + Math.cos(theta) * rad;
         positions[idx * 3 + 1] = y;
-        positions[idx * 3 + 2] = Math.sin(theta) * rad;
+        positions[idx * 3 + 2] = sample.centerZ + Math.sin(theta) * rad;
 
         colors[idx * 3] = cr;
         colors[idx * 3 + 1] = cg;
@@ -328,11 +415,89 @@ export function Borehole3DViewer({
     });
     const boreholeMesh = new THREE.Mesh(boreholeGeo, boreholeMat);
     scene.add(boreholeMesh);
+    disposables.push(boreholeGeo, boreholeMat);
 
-    const disposables: { dispose: () => void }[] = [boreholeGeo, boreholeMat];
+    // --- 2. Petrel-Style 3D Extruded Log Ribbons (GR West Fin & RT East Fin) ---
+    if (showLogRibbons) {
+      const buildRibbon = (
+        getNorm: (s: (typeof ringSamples)[number]) => number,
+        angleRad: number,
+        palette: ColorPaletteId,
+        maxExtrusion: number
+      ) => {
+        const ribPositions = new Float32Array(numRings * 2 * 3);
+        const ribColors = new Float32Array(numRings * 2 * 3);
+        const ribIndices: number[] = [];
+        const dx = Math.cos(angleRad);
+        const dz = Math.sin(angleRad);
 
-    // --- 2. Reference Bit Size Wireframe Cylinder (when Caliper Mesh is active) ---
-    if (useCaliperMesh && caliCurveKey && showBitReference) {
+        let hasAny = false;
+        for (let r = 0; r < numRings; r++) {
+          const sample = ringSamples[r];
+          const y = CYLINDER_HEIGHT / 2 - (r / (numRings - 1)) * CYLINDER_HEIGHT;
+          const norm = getNorm(sample);
+          if (norm >= 0) hasAny = true;
+
+          const innerR = sample.radius + 0.08;
+          const outerR = innerR + (norm >= 0 ? 0.15 + norm * maxExtrusion : 0.05);
+          const [cr, cg, cb] = norm >= 0 ? sampleColorMap(norm, palette) : [0.15, 0.18, 0.24];
+
+          const i0 = r * 2;
+          const i1 = r * 2 + 1;
+
+          ribPositions[i0 * 3] = sample.centerX + dx * innerR;
+          ribPositions[i0 * 3 + 1] = y;
+          ribPositions[i0 * 3 + 2] = sample.centerZ + dz * innerR;
+
+          ribPositions[i1 * 3] = sample.centerX + dx * outerR;
+          ribPositions[i1 * 3 + 1] = y;
+          ribPositions[i1 * 3 + 2] = sample.centerZ + dz * outerR;
+
+          ribColors[i0 * 3] = cr * 0.7;
+          ribColors[i0 * 3 + 1] = cg * 0.7;
+          ribColors[i0 * 3 + 2] = cb * 0.7;
+          ribColors[i1 * 3] = cr;
+          ribColors[i1 * 3 + 1] = cg;
+          ribColors[i1 * 3 + 2] = cb;
+        }
+
+        if (!hasAny) return;
+
+        for (let r = 0; r < numRings - 1; r++) {
+          const a = r * 2;
+          const b = a + 2;
+          const c = b + 1;
+          const d = a + 1;
+          ribIndices.push(a, b, d);
+          ribIndices.push(b, c, d);
+        }
+
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.BufferAttribute(ribPositions, 3));
+        geo.setAttribute("color", new THREE.BufferAttribute(ribColors, 3));
+        geo.setIndex(ribIndices);
+        geo.computeVertexNormals();
+
+        const mat = new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 0.35,
+          metalness: 0.1,
+          transparent: true,
+          opacity: 0.9,
+          side: THREE.DoubleSide,
+        });
+        scene.add(new THREE.Mesh(geo, mat));
+        disposables.push(geo, mat);
+      };
+
+      // West Fin: Gamma Ray (Lithology)
+      if (grCurveKey) buildRibbon((s) => s.grNorm, Math.PI, "LITHOLOGY", 2.2 * radiusScale);
+      // East Fin: Resistivity (Hydrocarbon)
+      if (rtCurveKey) buildRibbon((s) => s.rtNorm, 0, "HYDROCARBON", 2.4 * radiusScale);
+    }
+
+    // --- 3. Reference Bit Size Wireframe Cylinder ---
+    if (useCaliperMesh && caliCurveKey && showBitReference && !useTrajectory) {
       const refGeo = new THREE.CylinderGeometry(
         BASE_RADIUS * radiusScale,
         BASE_RADIUS * radiusScale,
@@ -347,58 +512,67 @@ export function Borehole3DViewer({
         transparent: true,
         opacity: 0.16,
       });
-      const refMesh = new THREE.Mesh(refGeo, refMat);
-      scene.add(refMesh);
+      scene.add(new THREE.Mesh(refGeo, refMat));
       disposables.push(refGeo, refMat);
     }
 
-    // --- 3. Subsurface Spatial Reference Grid & Depth Axis ---
-    const grid = new THREE.GridHelper(14, 14, 0x1e293b, 0x0f172a);
-    grid.position.y = -CYLINDER_HEIGHT / 2 - 0.25;
+    // --- 4. Subsurface Spatial Reference Grid & 3D Floating Depth Tick Labels ---
+    const grid = new THREE.GridHelper(16, 16, 0x1e293b, 0x0f172a);
+    grid.position.y = -CYLINDER_HEIGHT / 2 - 0.3;
     scene.add(grid);
 
-    const axisPts = [
-      new THREE.Vector3(-4.2, CYLINDER_HEIGHT / 2, 0),
-      new THREE.Vector3(-4.2, -CYLINDER_HEIGHT / 2, 0),
-    ];
-    const axisGeo = new THREE.BufferGeometry().setFromPoints(axisPts);
-    const axisMat = new THREE.LineBasicMaterial({ color: 0x334155 });
+    const axisX = -5.2;
+    const axisGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(axisX, CYLINDER_HEIGHT / 2, 0),
+      new THREE.Vector3(axisX, -CYLINDER_HEIGHT / 2, 0),
+    ]);
+    const axisMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45 });
     scene.add(new THREE.Line(axisGeo, axisMat));
     disposables.push(axisGeo, axisMat);
 
-    // --- 4. 3D Anomaly Hazard Halo Rings ---
+    const tickCount = 6;
+    for (let t = 0; t <= tickCount; t++) {
+      const frac = t / tickCount;
+      const tickY = CYLINDER_HEIGHT / 2 - frac * CYLINDER_HEIGHT;
+      const tickDepth = winMinDepth + frac * winSpan;
+
+      const tickLineGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(axisX, tickY, 0),
+        new THREE.Vector3(axisX + 0.45, tickY, 0),
+      ]);
+      scene.add(new THREE.Line(tickLineGeo, axisMat));
+      disposables.push(tickLineGeo);
+
+      const { sprite, texture, material } = createDepthSprite(`${tickDepth.toFixed(0)} ${depthUnit}`);
+      sprite.position.set(axisX - 1.65, tickY, 0);
+      scene.add(sprite);
+      disposables.push(texture, material);
+    }
+
+    // --- 5. 3D Anomaly Hazard Halo Rings ---
     if (showAnomalies && anomalies.length > 0) {
-      const uniqueAnoms = anomalies.slice(0, 40);
-      const haloGeo = new THREE.TorusGeometry(BASE_RADIUS * radiusScale * 1.45, 0.045, 10, 40);
-      const critMat = new THREE.MeshBasicMaterial({
-        color: 0xf43f5e,
-        transparent: true,
-        opacity: 0.85,
-      });
-      const warnMat = new THREE.MeshBasicMaterial({
-        color: 0xf59e0b,
-        transparent: true,
-        opacity: 0.75,
-      });
+      const visibleAnoms = anomalies
+        .filter((a) => a.depthStart >= winMinDepth && a.depthStart <= winMaxDepth)
+        .slice(0, 40);
+      const haloGeo = new THREE.TorusGeometry(BASE_RADIUS * radiusScale * 1.48, 0.045, 10, 40);
+      const critMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.85 });
+      const warnMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.75 });
       disposables.push(haloGeo, critMat, warnMat);
 
-      for (const a of uniqueAnoms) {
-        const norm = (a.depthStart - minDepth) / depthSpan;
-        if (norm < 0 || norm > 1) continue;
+      for (const a of visibleAnoms) {
+        const norm = (a.depthStart - winMinDepth) / winSpan;
         const ringY = CYLINDER_HEIGHT / 2 - norm * CYLINDER_HEIGHT;
-        const halo = new THREE.Mesh(
-          haloGeo,
-          a.severity === "CRITICAL" ? critMat : warnMat
-        );
+        const rIdx = Math.min(numRings - 1, Math.max(0, Math.round(norm * (numRings - 1))));
+        const halo = new THREE.Mesh(haloGeo, a.severity === "CRITICAL" ? critMat : warnMat);
         halo.rotation.x = Math.PI / 2;
-        halo.position.y = ringY;
+        halo.position.set(ringSamples[rIdx].centerX, ringY, ringSamples[rIdx].centerZ);
         scene.add(halo);
       }
     }
 
-    // --- 5. Interactive Depth Horizon Slicer Ring ---
+    // --- 6. Interactive Depth Horizon Slicer Ring ---
     const slicerGroup = new THREE.Group();
-    const slicerRingGeo = new THREE.TorusGeometry(BASE_RADIUS * radiusScale * 1.85, 0.055, 12, 48);
+    const slicerRingGeo = new THREE.TorusGeometry(BASE_RADIUS * radiusScale * 1.9, 0.055, 12, 48);
     const slicerRingMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
     const slicerRing = new THREE.Mesh(slicerRingGeo, slicerRingMat);
     slicerRing.rotation.x = Math.PI / 2;
@@ -406,7 +580,7 @@ export function Borehole3DViewer({
 
     const discGeo = new THREE.RingGeometry(
       BASE_RADIUS * radiusScale * 0.2,
-      BASE_RADIUS * radiusScale * 1.85,
+      BASE_RADIUS * radiusScale * 1.9,
       48
     );
     const discMat = new THREE.MeshBasicMaterial({
@@ -419,12 +593,44 @@ export function Borehole3DViewer({
     disc.rotation.x = Math.PI / 2;
     slicerGroup.add(disc);
 
-    slicerGroup.position.y = CYLINDER_HEIGHT / 2 - (slicePercent / 100) * CYLINDER_HEIGHT;
+    const initIdx = Math.min(numRings - 1, Math.max(0, Math.round((slicePercent / 100) * (numRings - 1))));
+    slicerGroup.position.set(
+      ringSamples[initIdx].centerX,
+      CYLINDER_HEIGHT / 2 - (slicePercent / 100) * CYLINDER_HEIGHT,
+      ringSamples[initIdx].centerZ
+    );
     scene.add(slicerGroup);
     slicerGroupRef.current = slicerGroup;
     disposables.push(slicerRingGeo, slicerRingMat, discGeo, discMat);
 
-    // ResizeObserver for responsive container
+    // --- 7. Direct 3D Click Raycasting onto Borehole Mesh ---
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let downPos = { x: 0, y: 0 };
+
+    const handlePointerDown = (e: PointerEvent) => {
+      downPos = { x: e.clientX, y: e.clientY };
+    };
+    const handlePointerUp = (e: PointerEvent) => {
+      const dist = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
+      if (dist > 6) return; // ignore orbit drags
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObject(boreholeMesh, false);
+      if (hits.length > 0) {
+        const hitY = hits[0].point.y;
+        const pct = Math.max(0, Math.min(100, ((CYLINDER_HEIGHT / 2 - hitY) / CYLINDER_HEIGHT) * 100));
+        setSlicePercent(pct);
+        const resolvedDepth = winMinDepth + (pct / 100) * winSpan;
+        onDepthSelectRef.current?.(resolvedDepth);
+      }
+    };
+    renderer.domElement.addEventListener("pointerdown", handlePointerDown);
+    renderer.domElement.addEventListener("pointerup", handlePointerUp);
+
+    // ResizeObserver
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const w = entry.contentRect.width;
@@ -438,7 +644,6 @@ export function Borehole3DViewer({
     });
     resizeObserver.observe(container);
 
-    // Render animation loop
     let animId = 0;
     const animate = () => {
       animId = requestAnimationFrame(animate);
@@ -449,6 +654,8 @@ export function Borehole3DViewer({
 
     return () => {
       cancelAnimationFrame(animId);
+      renderer.domElement.removeEventListener("pointerdown", handlePointerDown);
+      renderer.domElement.removeEventListener("pointerup", handlePointerUp);
       resizeObserver.disconnect();
       controls.dispose();
       disposables.forEach((d) => d.dispose());
@@ -458,14 +665,31 @@ export function Borehole3DViewer({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ringSamples, activePalette, useCaliperMesh, caliCurveKey, showBitReference, showAnomalies, radiusScale, anomalies, minDepth, depthSpan]);
+  }, [
+    ringSamples,
+    activePalette,
+    useCaliperMesh,
+    caliCurveKey,
+    grCurveKey,
+    rtCurveKey,
+    showBitReference,
+    showLogRibbons,
+    showAnomalies,
+    useTrajectory,
+    radiusScale,
+    anomalies,
+    winMinDepth,
+    winMaxDepth,
+    winSpan,
+    depthUnit,
+  ]);
 
   const setCameraPreset = (preset: "ISO" | "SIDE" | "TOP") => {
     if (!cameraRef.current || !controlsRef.current) return;
     if (preset === "ISO") {
-      cameraRef.current.position.set(11, 4, 17);
+      cameraRef.current.position.set(12, 4, 18);
     } else if (preset === "SIDE") {
-      cameraRef.current.position.set(0, 0, 21);
+      cameraRef.current.position.set(0, 0, 22);
     } else {
       cameraRef.current.position.set(0, 22, 2);
     }
@@ -491,10 +715,10 @@ export function Borehole3DViewer({
           </div>
           <div>
             <h4 className="text-sm font-extrabold text-white tracking-tight">
-              3D Borehole Cylinder &amp; Caliper Mesh — {wellName}
+              3D Borehole Cylinder &amp; Petrel Log Ribbons — {wellName}
             </h4>
             <p className="text-[11px] font-mono text-wellqc-muted">
-              Drag to orbit 360° • Scroll to zoom • Right-drag to pan • {ringSamples.length} depth rings
+              Click borehole to snap depth • Drag to orbit 360° • Scroll to zoom • {ringSamples.length} depth rings
             </p>
           </div>
         </div>
@@ -540,9 +764,11 @@ export function Borehole3DViewer({
             onClick={() => {
               setCameraPreset("ISO");
               setRadiusScale(1.0);
+              setClipTopPct(0);
+              setClipBotPct(100);
             }}
             className="p-1.5 rounded-lg bg-wellqc-card border border-wellqc-border text-slate-400 hover:text-cyan-400 transition-colors"
-            title="Reset 3D camera"
+            title="Reset camera & full depth window"
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
@@ -552,7 +778,7 @@ export function Borehole3DViewer({
       {/* Main Split: 3D WebGL Viewport + Petrophysical Control Sidebar */}
       <div className="grid grid-cols-1 lg:grid-cols-12">
         {/* 3D Canvas Container */}
-        <div className="lg:col-span-8 relative bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950 min-h-[540px] lg:min-h-[620px]">
+        <div className="lg:col-span-8 relative bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950 min-h-[560px] lg:min-h-[650px]">
           {webglError ? (
             <div className="absolute inset-0 flex items-center justify-center p-8 text-center">
               <div className="max-w-md space-y-2 font-mono text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 p-5 rounded-xl">
@@ -562,18 +788,23 @@ export function Borehole3DViewer({
               </div>
             </div>
           ) : (
-            <div ref={mountRef} className="w-full h-full min-h-[540px] lg:min-h-[620px] cursor-grab active:cursor-grabbing" />
+            <div ref={mountRef} className="w-full h-full min-h-[560px] lg:min-h-[650px] cursor-grab active:cursor-grabbing" />
           )}
 
-          {/* Top-Left Depth Extent Badge */}
-          <div className="absolute top-3 left-3 pointer-events-none bg-slate-950/80 backdrop-blur-md border border-slate-800 rounded-xl px-3 py-2 font-mono text-[10px] space-y-1 text-slate-300">
+          {/* Top-Left Depth Extent & Ribbon Legend Badge */}
+          <div className="absolute top-3 left-3 pointer-events-none bg-slate-950/85 backdrop-blur-md border border-slate-800 rounded-xl px-3 py-2 font-mono text-[10px] space-y-1 text-slate-300">
             <div className="flex items-center gap-1.5 text-cyan-400 font-bold">
               <Compass className="w-3.5 h-3.5" />
-              <span>TOP: {minDepth.toFixed(1)} {depthUnit}</span>
+              <span>
+                WINDOW: {winMinDepth.toFixed(0)} – {winMaxDepth.toFixed(0)} {depthUnit}
+              </span>
             </div>
-            <div className="text-slate-400">
-              TD: {maxDepth.toFixed(1)} {depthUnit}
-            </div>
+            {showLogRibbons && (grCurveKey || rtCurveKey) && (
+              <div className="text-slate-400 flex items-center gap-2">
+                {grCurveKey && <span className="text-yellow-300">← West Fin: {grCurveKey}</span>}
+                {rtCurveKey && <span className="text-rose-400">East Fin: {rtCurveKey} →</span>}
+              </div>
+            )}
           </div>
 
           {/* Bottom-Left Colorbar Overlay */}
@@ -595,18 +826,18 @@ export function Borehole3DViewer({
         </div>
 
         {/* Right Controls & Live Horizon Telemetry Sidebar */}
-        <div className="lg:col-span-4 border-t lg:border-t-0 lg:border-l border-wellqc-border bg-wellqc-panel/70 p-4 sm:p-5 space-y-5 font-mono text-xs">
+        <div className="lg:col-span-4 border-t lg:border-t-0 lg:border-l border-wellqc-border bg-wellqc-panel/70 p-4 sm:p-5 space-y-4 font-mono text-xs overflow-y-auto max-h-[650px]">
           {/* 1. Color Attribute Curve Selector */}
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
               <SlidersHorizontal className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Color Attribute Curve</span>
+              <span>Borehole Wall Attribute</span>
             </label>
             <select
               value={resolvedCurveKey}
               onChange={(e) => {
                 setActiveCurveKey(e.target.value);
-                setPaletteOverride(null); // auto-match recommended petrophysical palette
+                setPaletteOverride(null);
               }}
               className="w-full bg-wellqc-dark border border-wellqc-border rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500"
             >
@@ -622,12 +853,12 @@ export function Borehole3DViewer({
           </div>
 
           {/* 2. Petrophysical Palette Selector */}
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
               <Layers className="w-3.5 h-3.5 text-emerald-400" />
               <span>Color Palette</span>
             </label>
-            <div className="grid grid-cols-1 gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
               {(Object.keys(COLOR_PALETTES) as ColorPaletteId[]).map((pid) => {
                 const p = COLOR_PALETTES[pid];
                 const isSelected = activePalette === pid;
@@ -642,9 +873,7 @@ export function Borehole3DViewer({
                         : "bg-wellqc-dark/60 border-wellqc-border text-slate-400 hover:text-white"
                     }`}
                   >
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="font-bold text-[11px]">{p.label}</span>
-                    </div>
+                    <div className="font-bold text-[10px] truncate mb-1">{p.label.split(" ")[0]}</div>
                     <div
                       className="h-1.5 w-full rounded-full"
                       style={{ background: p.cssGradient }}
@@ -655,12 +884,78 @@ export function Borehole3DViewer({
             </div>
           </div>
 
-          {/* 3. Caliper 3D Mesh & Overlays */}
-          <div className="space-y-2.5 pt-2 border-t border-wellqc-border/70">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-              <Eye className="w-3.5 h-3.5 text-amber-400" />
-              <span>3D Geometry &amp; Overlays</span>
+          {/* 3. Depth Focus Window (Pay-Zone Clipping) */}
+          <div className="space-y-2 pt-2 border-t border-wellqc-border/70">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                <Scissors className="w-3.5 h-3.5 text-amber-400" />
+                <span>Depth Focus Window</span>
+              </span>
+              {isClipped && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClipTopPct(0);
+                    setClipBotPct(100);
+                  }}
+                  className="text-[10px] text-cyan-400 hover:underline font-bold"
+                >
+                  Full Well
+                </button>
+              )}
             </div>
+
+            <div className="grid grid-cols-2 gap-2 text-[10px]">
+              <div>
+                <span className="text-slate-400 block mb-0.5">
+                  Top: <strong className="text-white">{clipStartDepth.toFixed(0)}</strong>
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(0, clipBotPct - 5)}
+                  step={1}
+                  value={clipTopPct}
+                  onChange={(e) => setClipTopPct(parseFloat(e.target.value))}
+                  className="w-full accent-amber-400"
+                />
+              </div>
+              <div>
+                <span className="text-slate-400 block mb-0.5">
+                  Base: <strong className="text-white">{clipEndDepth.toFixed(0)}</strong>
+                </span>
+                <input
+                  type="range"
+                  min={Math.min(100, clipTopPct + 5)}
+                  max={100}
+                  step={1}
+                  value={clipBotPct}
+                  onChange={(e) => setClipBotPct(parseFloat(e.target.value))}
+                  className="w-full accent-amber-400"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* 4. 3D Geometry, Ribbons & Bit Size */}
+          <div className="space-y-2 pt-2 border-t border-wellqc-border/70">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+              <Eye className="w-3.5 h-3.5 text-cyan-400" />
+              <span>3D Geometry &amp; Ribbons</span>
+            </div>
+
+            <label className="flex items-center justify-between gap-2 cursor-pointer">
+              <span className={grCurveKey || rtCurveKey ? "text-slate-200" : "text-slate-500"}>
+                3D Log Ribbons (GR / RT Fins)
+              </span>
+              <input
+                type="checkbox"
+                disabled={!grCurveKey && !rtCurveKey}
+                checked={showLogRibbons && Boolean(grCurveKey || rtCurveKey)}
+                onChange={(e) => setShowLogRibbons(e.target.checked)}
+                className="accent-emerald-400 w-4 h-4"
+              />
+            </label>
 
             <label className="flex items-center justify-between gap-2 cursor-pointer">
               <span className={caliCurveKey ? "text-slate-200" : "text-slate-500"}>
@@ -676,13 +971,49 @@ export function Borehole3DViewer({
             </label>
 
             {caliCurveKey && useCaliperMesh && (
+              <div className="flex items-center justify-between gap-2 pl-2 border-l-2 border-cyan-500/30">
+                <span className="text-[10px] text-slate-400">
+                  Bit Size {bsCurveKey ? `(Auto: ${bsCurveKey})` : "(Nominal)"}:
+                </span>
+                <div className="flex items-center gap-1">
+                  {STANDARD_BIT_SIZES.map((bs) => (
+                    <button
+                      key={bs}
+                      type="button"
+                      onClick={() => setNominalBitSize(bs)}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                        nominalBitSize === bs
+                          ? "bg-cyan-500/20 border-cyan-400 text-cyan-300"
+                          : "bg-wellqc-dark border-wellqc-border text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      {bs}&Prime;
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {caliCurveKey && useCaliperMesh && (
               <label className="flex items-center justify-between gap-2 cursor-pointer">
-                <span className="text-slate-300">Bit Size Gauge Wireframe (8.5&Prime;)</span>
+                <span className="text-slate-300">Bit Size Gauge Wireframe</span>
                 <input
                   type="checkbox"
                   checked={showBitReference}
                   onChange={(e) => setShowBitReference(e.target.checked)}
                   className="accent-cyan-400 w-4 h-4"
+                />
+              </label>
+            )}
+
+            {inclCurveKey && (
+              <label className="flex items-center justify-between gap-2 cursor-pointer">
+                <span className="text-emerald-300">True 3D Trajectory ({inclCurveKey})</span>
+                <input
+                  type="checkbox"
+                  checked={useTrajectory}
+                  onChange={(e) => setUseTrajectory(e.target.checked)}
+                  className="accent-emerald-400 w-4 h-4"
                 />
               </label>
             )}
@@ -697,7 +1028,7 @@ export function Borehole3DViewer({
               />
             </label>
 
-            <div className="space-y-1 pt-1">
+            <div className="space-y-1 pt-0.5">
               <div className="flex justify-between text-[10px] text-slate-400">
                 <span>Borehole Radius Scale</span>
                 <span className="text-cyan-300 font-bold">{radiusScale.toFixed(2)}x</span>
@@ -714,8 +1045,8 @@ export function Borehole3DViewer({
             </div>
           </div>
 
-          {/* 4. Interactive Depth Horizon Slicer & Live Telemetry */}
-          <div className="space-y-2.5 pt-3 border-t border-wellqc-border/70">
+          {/* 5. Interactive Depth Horizon Slicer & Live Telemetry */}
+          <div className="space-y-2 pt-2 border-t border-wellqc-border/70">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold uppercase tracking-wider text-cyan-400 flex items-center gap-1.5">
                 <Crosshair className="w-3.5 h-3.5" />
@@ -738,7 +1069,7 @@ export function Borehole3DViewer({
                 const pct = parseFloat(e.target.value);
                 setSlicePercent(pct);
                 if (onDepthSelect) {
-                  onDepthSelect(minDepth + (pct / 100) * depthSpan);
+                  onDepthSelect(winMinDepth + (pct / 100) * winSpan);
                 }
               }}
               className="w-full accent-cyan-400"
@@ -746,6 +1077,15 @@ export function Borehole3DViewer({
 
             {sliceTelemetry && (
               <div className="p-3 rounded-xl bg-wellqc-dark border border-wellqc-border space-y-1.5 text-[11px]">
+                {useTrajectory && inclCurveKey && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">TVD / MD:</span>
+                    <span className="text-emerald-300 font-bold">
+                      {sliceTelemetry.tvd.toFixed(1)} / {sliceTelemetry.depth.toFixed(1)} {depthUnit}
+                    </span>
+                  </div>
+                )}
+
                 <div className="flex justify-between">
                   <span className="text-slate-400">{resolvedCurveKey}:</span>
                   {sliceTelemetry.attrVal !== null ? (
@@ -759,7 +1099,9 @@ export function Borehole3DViewer({
 
                 {sliceTelemetry.caliVal !== null && (
                   <div className="flex justify-between">
-                    <span className="text-slate-400">Caliper ({caliCurveKey}):</span>
+                    <span className="text-slate-400">
+                      Caliper (BS {sliceTelemetry.bitSizeVal.toFixed(2)}&Prime;):
+                    </span>
                     <span
                       className={`font-bold ${
                         (sliceTelemetry.washoutIn ?? 0) > 1.0

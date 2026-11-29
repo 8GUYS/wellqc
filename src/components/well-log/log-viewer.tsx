@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useRef, useCallback, useEffect } from "react";
+import React, { useState, useMemo, useRef, useCallback, useEffect } from "react";
 import dynamic from "next/dynamic";
 import {
   ZoomIn,
@@ -27,6 +27,8 @@ import {
   buildAreaFillPaths,
   buildCaliperWashoutPaths,
   buildDensityNeutronCrossover,
+  buildWrappedCurveSegments,
+  getLogSubDecadePositions,
   getTrackFillSpec,
 } from "./petrophysical-fills";
 
@@ -649,6 +651,17 @@ export function WellLogViewer({
               )
             : null;
 
+        const wrappedSegments = buildWrappedCurveSegments(
+          series,
+          depthArr,
+          mapDepthToY,
+          meta.minVal,
+          meta.maxVal,
+          meta.isLogScale,
+          visStartIdx,
+          visEndIdx
+        );
+
         const curveAnomalies = visibleSpikeAnomalies
           .filter((a) => a.anomalyType !== "IMPOSSIBLE_VALUE")
           .filter((a) => {
@@ -672,6 +685,7 @@ export function WellLogViewer({
           rightFillPaths,
           caliperWashout,
           crossover,
+          wrappedSegments,
         };
       });
   }, [
@@ -1079,6 +1093,11 @@ export function WellLogViewer({
     if (!showColorFills || !track.fillSpec) return null;
 
     const gradId = `fill-${isDark ? "dark" : "paper"}-${track.key.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+    const sandPatId = `sand-pat-${isDark ? "dark" : "paper"}-${track.key.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+    const shalePatId = `shale-pat-${isDark ? "dark" : "paper"}-${track.key.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+    const logLines = track.meta.isLogScale
+      ? getLogSubDecadePositions(track.meta.minVal, track.meta.maxVal)
+      : [];
 
     return (
       <>
@@ -1088,7 +1107,35 @@ export function WellLogViewer({
               <stop key={idx} offset={s.offset} stopColor={s.color} stopOpacity={s.opacity} />
             ))}
           </linearGradient>
+
+          {/* USGS Sandstone Stipple Pattern for GR Clean Sand */}
+          {track.fillSpec.kind === "LITHOLOGY_GR" && (
+            <>
+              <pattern id={sandPatId} width="6" height="8" patternUnits="userSpaceOnUse">
+                <circle cx="1.5" cy="2" r="0.65" fill={isDark ? "#fef08a" : "#854d0e"} opacity={isDark ? 0.35 : 0.32} />
+                <circle cx="4.5" cy="6" r="0.65" fill={isDark ? "#fef08a" : "#854d0e"} opacity={isDark ? 0.35 : 0.32} />
+              </pattern>
+              <pattern id={shalePatId} width="10" height="6" patternUnits="userSpaceOnUse">
+                <line x1="1" y1="3" x2="7" y2="3" stroke={isDark ? "#94a3b8" : "#475569"} strokeWidth="0.7" opacity={isDark ? 0.32 : 0.30} />
+              </pattern>
+            </>
+          )}
         </defs>
+
+        {/* True API RP 31 Logarithmic Sub-Decade Grid Lines */}
+        {logLines.map((line, idx) => (
+          <line
+            key={`log-${idx}`}
+            x1={line.x}
+            y1={0}
+            x2={line.x}
+            y2={svgHeight}
+            stroke={isDark ? "#334155" : "#fca5a5"}
+            strokeWidth={line.isMajor ? "1.1" : "0.6"}
+            vectorEffect="non-scaling-stroke"
+            opacity={line.isMajor ? (isDark ? 0.55 : 0.65) : (isDark ? 0.25 : 0.35)}
+          />
+        ))}
 
         {/* Density-Neutron Crossover Shading (when RHOB track has partner NPHI) */}
         {track.crossover ? (
@@ -1155,20 +1202,43 @@ export function WellLogViewer({
           <>
             {/* Standard Horizontal Gradient Area Fill (GR Lithology / RT Hydrocarbon / Generic) */}
             {track.leftFillPaths.map((d, i) => (
-              <path key={`lf-${i}`} d={d} fill={`url(#${gradId})`} />
+              <React.Fragment key={`lf-${i}`}>
+                <path d={d} fill={`url(#${gradId})`} />
+                {track.fillSpec!.kind === "LITHOLOGY_GR" && (
+                  <path d={d} fill={`url(#${sandPatId})`} />
+                )}
+              </React.Fragment>
             ))}
-            {/* Right-side Shale Baseline Fill for Gamma Ray */}
+            {/* Right-side Shale Baseline Fill + USGS Shale Dash Hatch for Gamma Ray */}
             {track.fillSpec.rightFillColor &&
               track.rightFillPaths.map((d, i) => (
-                <path
-                  key={`rf-${i}`}
-                  d={d}
-                  fill={track.fillSpec!.rightFillColor}
-                  fillOpacity={track.fillSpec!.rightFillOpacity ?? 0.15}
-                />
+                <React.Fragment key={`rf-${i}`}>
+                  <path
+                    d={d}
+                    fill={track.fillSpec!.rightFillColor}
+                    fillOpacity={track.fillSpec!.rightFillOpacity ?? 0.15}
+                  />
+                  {track.fillSpec!.kind === "LITHOLOGY_GR" && (
+                    <path d={d} fill={`url(#${shalePatId})`} />
+                  )}
+                </React.Fragment>
               ))}
           </>
         )}
+
+        {/* API RP 31 Off-Scale Wrapped Backup Curve Trace (e.g. GR > 150 GAPI) */}
+        {track.wrappedSegments.map((pts, i) => (
+          <polyline
+            key={`wrap-${i}`}
+            fill="none"
+            stroke={isDark ? track.meta.colorDark : track.meta.colorPaper}
+            strokeWidth="2.5"
+            strokeDasharray="6 3"
+            vectorEffect="non-scaling-stroke"
+            points={pts}
+            opacity={0.95}
+          />
+        ))}
       </>
     );
   };
@@ -2045,6 +2115,29 @@ export function WellLogViewer({
                 <Palette className="w-3.5 h-3.5" />
                 <span>Color Fills</span>
               </button>
+
+              {/* Standard API RP 31 Vertical Scale Presets */}
+              <div className="flex items-center bg-wellqc-card border border-wellqc-border rounded-xl p-1 text-[10px]">
+                {[
+                  { label: "1:200", zoom: 2.5 },
+                  { label: "1:500", zoom: 1.0 },
+                  { label: "1:1000", zoom: 0.6 },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => setZoomLevel(preset.zoom)}
+                    className={`px-2 py-1 rounded-lg font-bold transition-colors ${
+                      Math.abs(zoomLevel - preset.zoom) < 0.05
+                        ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40"
+                        : "text-slate-400 hover:text-white"
+                    }`}
+                    title={`Set vertical wireline scale to ${preset.label}`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
 
               <div className="flex items-center space-x-1 bg-wellqc-card border border-wellqc-border rounded-xl p-1">
               <button

@@ -488,6 +488,7 @@ export default function QAEngineWorkspace() {
   const [show3DCompanion, setShow3DCompanion] = useState<boolean>(true);
   const [view3DMode, setView3DMode] = useState<"AUTO" | "RAW" | "CLEANED">("AUTO");
   const [focused3DDepth, setFocused3DDepth] = useState<number | null>(null);
+  const [highlightedAnomalyId, setHighlightedAnomalyId] = useState<string | null>(null);
   const [reportExported, setReportExported] = useState<boolean>(false);
   const [isUploadingToDb, setIsUploadingToDb] = useState<boolean>(false);
   const [uploadSuccessWell, setUploadSuccessWell] = useState<{ id: string; name: string; qualityScore?: number } | null>(null);
@@ -1340,6 +1341,7 @@ export default function QAEngineWorkspace() {
     };
 
     const allRawAnoms = (qaResult?.anomalies || []).map((a) => ({
+      id: a.id,
       depthStart: a.depthStart,
       depthEnd: a.depthEnd ?? a.depthStart,
       curveMnemonic: a.curveMnemonic || "WELL",
@@ -1354,6 +1356,7 @@ export default function QAEngineWorkspace() {
       activeAnomalies = (qaResult?.anomalies || [])
         .filter((a) => !a.id || decisions[a.id]?.status !== "APPROVED")
         .map((a) => ({
+          id: a.id,
           depthStart: a.depthStart,
           depthEnd: a.depthEnd ?? a.depthStart,
           curveMnemonic: a.curveMnemonic || "WELL",
@@ -1871,18 +1874,23 @@ export default function QAEngineWorkspace() {
                 const isUnfillable = Boolean(unfillableReason);
                 const autoRec = gapRecommendations[a.id!];
 
+                const isHighlightedFrom3D = Boolean(a.id && highlightedAnomalyId === a.id);
+
                 return (
                   <div
                     key={a.id}
-                    className={`rounded-xl border transition-all ${isFadedOut
+                    id={a.id ? `qa-anom-row-${a.id}` : undefined}
+                    className={`rounded-xl border transition-all duration-300 ${isFadedOut
                       ? "opacity-30 pointer-events-none bg-wellqc-dark/30 border-wellqc-border/40"
-                      : decision?.status === "APPROVED"
-                        ? "bg-wellqc-dark/90 border-emerald-500/40"
-                        : decision?.status === "REJECTED"
-                          ? "bg-wellqc-dark/60 border-rose-500/40"
-                          : isUnfillable
-                            ? "bg-wellqc-dark/60 border-amber-500/30"
-                            : "bg-wellqc-dark/80 border-wellqc-border hover:border-slate-600"
+                      : isHighlightedFrom3D
+                        ? "bg-cyan-950/40 border-cyan-400 ring-2 ring-cyan-400/70 shadow-lg shadow-cyan-500/20"
+                        : decision?.status === "APPROVED"
+                          ? "bg-wellqc-dark/90 border-emerald-500/40"
+                          : decision?.status === "REJECTED"
+                            ? "bg-wellqc-dark/60 border-rose-500/40"
+                            : isUnfillable
+                              ? "bg-wellqc-dark/60 border-amber-500/30"
+                              : "bg-wellqc-dark/80 border-wellqc-border hover:border-slate-600"
                       }`}
                   >
                     <div className="p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -1930,6 +1938,13 @@ export default function QAEngineWorkspace() {
                             {autoRec && (
                               <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
                                 AUTO: {autoRec.bestMethod}
+                              </span>
+                            )}
+
+                            {/* Highlighted from 3D indicator */}
+                            {isHighlightedFrom3D && (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase bg-cyan-500/25 text-cyan-200 border border-cyan-400/60 animate-pulse">
+                                Selected from 3D
                               </span>
                             )}
 
@@ -2275,6 +2290,31 @@ export default function QAEngineWorkspace() {
               anomalies={live3DState.anomalies}
               selectedDepth={focused3DDepth}
               onDepthSelect={(d: number) => setFocused3DDepth(d)}
+              onAnomalyClick={(clickedAnom) => {
+                // Match clicked 3D anomaly back to the Section 2 Review & Approve Fixes list
+                const match =
+                  targetAnomalies.find((t) => clickedAnom.id && t.id === clickedAnom.id) ||
+                  targetAnomalies.find(
+                    (t) =>
+                      t.curveMnemonic === clickedAnom.curveMnemonic &&
+                      Math.abs(t.depthStart - clickedAnom.depthStart) <= 2
+                  ) ||
+                  targetAnomalies.find(
+                    (t) => Math.abs(t.depthStart - clickedAnom.depthStart) <= 2
+                  );
+
+                if (match?.id) {
+                  setCategoryFilter("ALL");
+                  setHighlightedAnomalyId(match.id);
+                  requestAnimationFrame(() => {
+                    setTimeout(() => {
+                      document
+                        .getElementById(`qa-anom-row-${match.id}`)
+                        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                    }, 40);
+                  });
+                }
+              }}
             />
           </aside>
         )}

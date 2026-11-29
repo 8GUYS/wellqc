@@ -40,6 +40,7 @@ export interface Borehole3DViewerProps {
     curves: Record<string, number[]>;
   };
   anomalies?: {
+    id?: string;
     depthStart: number;
     depthEnd: number;
     curveMnemonic: string;
@@ -49,6 +50,15 @@ export interface Borehole3DViewerProps {
   }[];
   selectedDepth?: number | null;
   onDepthSelect?: (depth: number) => void;
+  onAnomalyClick?: (anomaly: {
+    id?: string;
+    depthStart: number;
+    depthEnd: number;
+    curveMnemonic: string;
+    anomalyType: string;
+    severity: string;
+    description: string;
+  }) => void;
   compact?: boolean;
 }
 
@@ -137,6 +147,7 @@ export function Borehole3DViewer({
   anomalies = [],
   selectedDepth,
   onDepthSelect,
+  onAnomalyClick,
   compact = false,
 }: Borehole3DViewerProps) {
   const mountRef = useRef<HTMLDivElement>(null);
@@ -145,9 +156,13 @@ export function Borehole3DViewer({
   const slicerGroupRef = useRef<THREE.Group | null>(null);
   const autoRotateRef = useRef<boolean>(true);
   const onDepthSelectRef = useRef(onDepthSelect);
+  const onAnomalyClickRef = useRef(onAnomalyClick);
   useEffect(() => {
     onDepthSelectRef.current = onDepthSelect;
   }, [onDepthSelect]);
+  useEffect(() => {
+    onAnomalyClickRef.current = onAnomalyClick;
+  }, [onAnomalyClick]);
 
   const depthArr = useMemo(() => curvesData.depth || [], [curvesData.depth]);
   const curveKeys = useMemo(
@@ -829,13 +844,33 @@ export function Borehole3DViewer({
       pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
 
-      const hits = raycaster.intersectObjects([...anomalyMeshes, boreholeMesh, ...ribbonMeshes], false);
+      // Priority 1: Direct click on a 3D Anomaly Halo Ring
+      const anomHits = anomalyMeshes.length > 0 ? raycaster.intersectObjects(anomalyMeshes, false) : [];
+      if (anomHits.length > 0) {
+        const mesh = anomHits[0].object as THREE.Mesh;
+        const anom = mesh.userData.anomaly as NonNullable<Borehole3DViewerProps["anomalies"]>[number];
+        const pct = Math.max(0, Math.min(100, ((anom.depthStart - winMinDepth) / winSpan) * 100));
+        setSlicePercent(pct);
+        onDepthSelectRef.current?.(anom.depthStart);
+        onAnomalyClickRef.current?.(anom);
+        return;
+      }
+
+      const hits = raycaster.intersectObjects([boreholeMesh, ...ribbonMeshes], false);
       if (hits.length > 0) {
         const hitY = hits[0].point.y;
         const pct = Math.max(0, Math.min(100, ((CYLINDER_HEIGHT / 2 - hitY) / CYLINDER_HEIGHT) * 100));
         setSlicePercent(pct);
         const resolvedDepth = winMinDepth + (pct / 100) * winSpan;
         onDepthSelectRef.current?.(resolvedDepth);
+
+        // If user clicked directly on an anomalous interval on the borehole, also highlight it
+        const overlapping = anomalies.find(
+          (a) => resolvedDepth >= a.depthStart - 2 && resolvedDepth <= (a.depthEnd ?? a.depthStart) + 2
+        );
+        if (overlapping) {
+          onAnomalyClickRef.current?.(overlapping);
+        }
       }
     };
 
@@ -1072,7 +1107,7 @@ export function Borehole3DViewer({
                 </div>
                 {hoverInfo.hoveredAnomaly ? (
                   <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[9px] font-black uppercase">
-                    ANOMALY RING
+                    {onAnomalyClick ? "Click to Highlight" : "ANOMALY RING"}
                   </span>
                 ) : (
                   <span className="text-[9px] text-slate-400">Click to Lock Depth</span>

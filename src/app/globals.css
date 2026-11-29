@@ -1144,4 +1144,26 @@ pre,
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* ============================================================================
+ * MOBILE UX & TOUCH ERGONOMICS
+ * ============================================================================ */
+html,
+body {
+  overflow-x: clip;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a,
+input,
+select,
+textarea {
+  touch-action: manipulation;
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
 

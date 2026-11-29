@@ -1695,7 +1695,7 @@ export default function QAEngineWorkspace() {
         <section
           className={`${
             hasSelectedWell && show3DCompanion ? "xl:col-span-7" : ""
-          } bg-wellqc-panel border border-wellqc-border rounded-2xl p-5 space-y-4`}
+          } bg-wellqc-panel border border-wellqc-border rounded-2xl p-3.5 sm:p-5 space-y-4`}
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-wellqc-border/60 pb-3">
             <div>
@@ -1744,11 +1744,11 @@ export default function QAEngineWorkspace() {
           </div>
 
           {/* Filter Buttons */}
-          <div className="flex flex-wrap items-center gap-2 pt-1">
+          <div className="flex flex-nowrap sm:flex-wrap items-center gap-2 pt-1 overflow-x-auto no-scrollbar pb-1">
             <button
               type="button"
               onClick={() => setCategoryFilter("ALL")}
-              className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all border ${categoryFilter === "ALL"
+              className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all border whitespace-nowrap shrink-0 ${categoryFilter === "ALL"
                 ? "bg-cyan-500 text-slate-950 border-cyan-400"
                 : "bg-wellqc-dark text-slate-300 border-wellqc-border hover:border-slate-600"
                 }`}
@@ -1758,7 +1758,7 @@ export default function QAEngineWorkspace() {
             <button
               type="button"
               onClick={() => setCategoryFilter("DUPLICATE_DEPTH")}
-              className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all border ${categoryFilter === "DUPLICATE_DEPTH"
+              className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all border whitespace-nowrap shrink-0 ${categoryFilter === "DUPLICATE_DEPTH"
                 ? "bg-rose-500 text-white border-rose-400"
                 : "bg-wellqc-dark text-slate-300 border-wellqc-border hover:border-slate-600"
                 }`}
@@ -1768,7 +1768,7 @@ export default function QAEngineWorkspace() {
             <button
               type="button"
               onClick={() => setCategoryFilter("IMPOSSIBLE_VALUE")}
-              className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all border ${categoryFilter === "IMPOSSIBLE_VALUE"
+              className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all border whitespace-nowrap shrink-0 ${categoryFilter === "IMPOSSIBLE_VALUE"
                 ? "bg-amber-500 text-slate-950 border-amber-400"
                 : "bg-wellqc-dark text-slate-300 border-wellqc-border hover:border-slate-600"
                 }`}
@@ -1778,7 +1778,7 @@ export default function QAEngineWorkspace() {
             <button
               type="button"
               onClick={() => setCategoryFilter("NULL_CLUSTER")}
-              className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all border ${categoryFilter === "NULL_CLUSTER"
+              className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all border whitespace-nowrap shrink-0 ${categoryFilter === "NULL_CLUSTER"
                 ? "bg-purple-500 text-white border-purple-400"
                 : "bg-wellqc-dark text-slate-300 border-wellqc-border hover:border-slate-600"
                 }`}
@@ -1788,7 +1788,7 @@ export default function QAEngineWorkspace() {
             <button
               type="button"
               onClick={() => setCategoryFilter("EXTREME_SPIKE")}
-              className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all border ${categoryFilter === "EXTREME_SPIKE"
+              className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all border whitespace-nowrap shrink-0 ${categoryFilter === "EXTREME_SPIKE"
                 ? "bg-cyan-500 text-slate-950 border-cyan-400"
                 : "bg-wellqc-dark text-slate-300 border-wellqc-border hover:border-slate-600"
                 }`}

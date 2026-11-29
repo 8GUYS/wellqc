@@ -228,9 +228,6 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
               </div>
               <div className="flex items-center gap-1.5">
                 <span className="font-extrabold text-white text-xl tracking-tight">WellQC<span className="text-emerald-400 font-extrabold">+</span></span>
-                <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-500/30 text-cyan-300 uppercase">
-                  AI
-                </span>
               </div>
             </Link>
 

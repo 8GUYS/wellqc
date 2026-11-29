@@ -1692,11 +1692,11 @@ export function WellLogViewer({
             )}
           </div>
 
-          {/* Layout Mode Switcher Toggle (Log Plot, Data Table, Split View) */}
-          <div className="flex items-center bg-wellqc-card border border-wellqc-border rounded-xl p-1 shadow-inner">
+          {/* Layout Mode Switcher Toggle (Log Plot, Data Table, Split View, 3D Borehole) */}
+          <div className="flex items-center bg-wellqc-card border border-wellqc-border rounded-xl p-1 shadow-inner overflow-x-auto max-w-full no-scrollbar">
             <button
               onClick={() => handleLayoutModeChange("GRAPH")}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${
+              className={`flex items-center space-x-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
                 layoutMode === "GRAPH"
                   ? "bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/20"
                   : "text-slate-400 hover:text-white"
@@ -1709,7 +1709,7 @@ export function WellLogViewer({
 
             <button
               onClick={() => handleLayoutModeChange("TABLE")}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${
+              className={`flex items-center space-x-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
                 layoutMode === "TABLE"
                   ? "bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/20"
                   : "text-slate-400 hover:text-white"
@@ -1722,7 +1722,7 @@ export function WellLogViewer({
 
             <button
               onClick={() => handleLayoutModeChange("SPLIT")}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${
+              className={`flex items-center space-x-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
                 layoutMode === "SPLIT"
                   ? "bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/20"
                   : "text-slate-400 hover:text-white"
@@ -1735,7 +1735,7 @@ export function WellLogViewer({
 
             <button
               onClick={() => handleLayoutModeChange("VIEW_3D")}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${
+              className={`flex items-center space-x-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap shrink-0 ${
                 layoutMode === "VIEW_3D"
                   ? "bg-gradient-to-r from-cyan-400 to-emerald-400 text-slate-950 shadow-md shadow-cyan-500/25"
                   : "text-slate-300 hover:text-cyan-300"

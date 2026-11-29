@@ -1253,7 +1253,7 @@ export function Borehole3DViewer({
         </div>
 
         {/* Camera Presets */}
-        <div className="flex items-center gap-1.5 font-mono text-[11px]">
+        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
           <button
             type="button"
             onClick={() => setAutoRotate((r) => !r)}
@@ -1308,8 +1308,10 @@ export function Borehole3DViewer({
         {/* 3D Canvas Container */}
         <div
           className={`dark-surface ${
-            compact ? "min-h-[420px]" : "lg:col-span-8 min-h-[560px] lg:min-h-[650px]"
-          } relative bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950`}
+            compact
+              ? "min-h-[360px] sm:min-h-[420px]"
+              : "lg:col-span-8 min-h-[420px] sm:min-h-[560px] lg:min-h-[650px]"
+          } relative bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950 overflow-hidden`}
         >
           {webglError ? (
             <div className="absolute inset-0 flex items-center justify-center p-8 text-center">
@@ -1322,8 +1324,10 @@ export function Borehole3DViewer({
           ) : (
             <div
               ref={mountRef}
-              className={`w-full h-full ${
-                compact ? "min-h-[420px]" : "min-h-[560px] lg:min-h-[650px]"
+              className={`w-full h-full touch-none ${
+                compact
+                  ? "min-h-[360px] sm:min-h-[420px]"
+                  : "min-h-[420px] sm:min-h-[560px] lg:min-h-[650px]"
               } ${
                 interactionMode === "PAN"
                   ? "cursor-move"
@@ -1333,15 +1337,15 @@ export function Borehole3DViewer({
           )}
 
           {/* Top-Left Depth Extent & Ribbon Legend Badge */}
-          <div className="absolute top-3 left-3 pointer-events-none bg-slate-950/85 backdrop-blur-md border border-slate-800 rounded-xl px-3 py-2 font-mono text-[10px] space-y-1 text-slate-300">
-            <div className="flex items-center gap-1.5 text-cyan-400 font-bold">
-              <Compass className="w-3.5 h-3.5" />
-              <span>
-                WINDOW: {winMinDepth.toFixed(0)} – {winMaxDepth.toFixed(0)} {depthUnit}
+          <div className="absolute top-3 left-3 max-w-[46%] sm:max-w-none pointer-events-none bg-slate-950/85 backdrop-blur-md border border-slate-800 rounded-xl px-2.5 sm:px-3 py-1.5 sm:py-2 font-mono text-[9px] sm:text-[10px] space-y-1 text-slate-300">
+            <div className="flex items-center gap-1.5 text-cyan-400 font-bold truncate">
+              <Compass className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+              <span className="truncate">
+                {winMinDepth.toFixed(0)}–{winMaxDepth.toFixed(0)} {depthUnit}
               </span>
             </div>
             {showLogRibbons && (grCurveKey || rtCurveKey) && (
-              <div className="text-slate-400 flex items-center gap-2">
+              <div className="hidden sm:flex text-slate-400 items-center gap-2">
                 {grCurveKey && <span className="text-yellow-300">← West Fin: {grCurveKey}</span>}
                 {rtCurveKey && <span className="text-rose-400">East Fin: {rtCurveKey} →</span>}
               </div>
@@ -1407,7 +1411,7 @@ export function Borehole3DViewer({
           </div>
 
           {/* Right-Edge Interactive Borehole Vertical Depth Scrollbar & Anomaly Minimap */}
-          <div className="absolute top-3 bottom-3 right-2.5 z-20 w-7 flex flex-col items-center justify-between bg-slate-950/85 backdrop-blur-md border border-slate-800 rounded-xl py-2 px-1 select-none shadow-xl">
+          <div className="absolute top-3 bottom-3 right-2 sm:right-2.5 z-20 w-8 sm:w-7 flex flex-col items-center justify-between bg-slate-950/85 backdrop-blur-md border border-slate-800 rounded-xl py-2 px-1 select-none shadow-xl">
             <button
               type="button"
               onClick={() => flyToDepthPct(0)}

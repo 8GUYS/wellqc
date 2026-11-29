@@ -195,8 +195,146 @@ export interface BoreholeRingSample {
   caliVal: number | null;
   bitSizeVal: number;
   radius: number;
+  grVal: number | null;
+  rtVal: number | null;
+  rhobVal: number | null;
+  nphiVal: number | null;
   grNorm: number; // -1 if unavailable
   rtNorm: number; // -1 if unavailable
+}
+
+export interface FormationClassification {
+  lithology: string;
+  lithologyColor: string;
+  fluid: string;
+  fluidColor: string;
+  boreholeState: string;
+  boreholeColor: string;
+  summary: string;
+}
+
+/**
+ * Classifies geological facies (Sand, Silty Sand, Shale, Dense Rock/Carbonate),
+ * pore fluid content (Water/Brine, Hydrocarbon Pay, Transition, Seal), and borehole condition
+ * from real wireline readings at a hovered 3D depth.
+ */
+export function classifyFormationAtDepth(params: {
+  grVal: number | null;
+  rtVal: number | null;
+  rhobVal: number | null;
+  nphiVal: number | null;
+  caliVal: number | null;
+  bitSizeVal: number;
+}): FormationClassification {
+  const { grVal, rtVal, rhobVal, nphiVal, caliVal, bitSizeVal } = params;
+
+  // 1. Lithology / Rock Type
+  let lithology = "Unclassified Formation";
+  let lithologyColor = "#94a3b8";
+  let isReservoirRock = false;
+
+  if (grVal !== null && isValidSample(grVal)) {
+    if (grVal < 45) {
+      if (rhobVal !== null && isValidSample(rhobVal) && rhobVal >= 2.68) {
+        lithology = "Dense Carbonate / Tight Rock";
+        lithologyColor = "#38bdf8";
+      } else {
+        lithology = "Clean Reservoir Sandstone";
+        lithologyColor = "#facc15";
+        isReservoirRock = true;
+      }
+    } else if (grVal < 75) {
+      lithology = "Silty / Shaly Sandstone";
+      lithologyColor = "#a3e635";
+      isReservoirRock = true;
+    } else if (grVal < 105) {
+      lithology = "Siltstone / Sandy Shale";
+      lithologyColor = "#d97706";
+    } else {
+      lithology = "Marine Shale / Claystone (Caprock)";
+      lithologyColor = "#64748b";
+    }
+  } else if (rhobVal !== null && isValidSample(rhobVal)) {
+    if (rhobVal >= 2.68) {
+      lithology = "Dense Rocky Carbonate";
+      lithologyColor = "#38bdf8";
+    } else if (rhobVal <= 2.35) {
+      lithology = "Porous Sandstone Interval";
+      lithologyColor = "#facc15";
+      isReservoirRock = true;
+    } else {
+      lithology = "Consolidated Sedimentary Rock";
+      lithologyColor = "#a3e635";
+    }
+  }
+
+  // Detect Density-Neutron Gas Crossover
+  const nphiDec =
+    nphiVal !== null && isValidSample(nphiVal)
+      ? nphiVal > 1.5
+        ? nphiVal * 0.01
+        : nphiVal
+      : null;
+  const hasGasCrossover =
+    rhobVal !== null &&
+    isValidSample(rhobVal) &&
+    nphiDec !== null &&
+    rhobVal < 2.25 &&
+    nphiDec < 0.22;
+
+  // 2. Fluid / Pore Content
+  let fluid = "No Resistivity Data";
+  let fluidColor = "#94a3b8";
+
+  if (rtVal !== null && isValidSample(rtVal)) {
+    if (!isReservoirRock && grVal !== null && grVal >= 85) {
+      fluid = "Impermeable Seal (Bound Water)";
+      fluidColor = "#64748b";
+    } else if (hasGasCrossover && rtVal >= 10) {
+      fluid = "Gas / Light Hydrocarbon Pay";
+      fluidColor = "#facc15";
+    } else if (rtVal >= 20) {
+      fluid = "Hydrocarbon Pay Zone (Oil/Gas)";
+      fluidColor = "#ef4444";
+    } else if (rtVal >= 5) {
+      fluid = "Transition / Residual Oil Show";
+      fluidColor = "#f59e0b";
+    } else {
+      fluid = "Water-Bearing Zone (Brine)";
+      fluidColor = "#3b82f6";
+    }
+  } else if (hasGasCrossover) {
+    fluid = "Possible Gas Crossover";
+    fluidColor = "#facc15";
+  }
+
+  // 3. Borehole Mechanical State
+  let boreholeState = "In-Gauge Borehole";
+  let boreholeColor = "#10b981";
+  if (caliVal !== null && isValidSample(caliVal) && bitSizeVal > 0) {
+    const delta = caliVal - bitSizeVal;
+    if (delta > 1.5) {
+      boreholeState = `Severe Washout (+${delta.toFixed(1)}")`;
+      boreholeColor = "#f43f5e";
+    } else if (delta > 0.5) {
+      boreholeState = `Minor Washout (+${delta.toFixed(1)}")`;
+      boreholeColor = "#f59e0b";
+    } else if (delta < -0.3) {
+      boreholeState = `Mudcake Buildup (${delta.toFixed(1)}")`;
+      boreholeColor = "#eab308";
+    }
+  }
+
+  const summary = `${lithology} • ${fluid}`;
+  return {
+    lithology,
+    lithologyColor,
+    fluid,
+    fluidColor,
+    boreholeState,
+    boreholeColor,
+    summary,
+  };
 }
 
 export function computeRingRadius(
@@ -219,6 +357,8 @@ export interface BuildRingsOptions {
   bitSizeSeries?: number[];
   grSeries?: number[];
   rtSeries?: number[];
+  rhobSeries?: number[];
+  nphiSeries?: number[];
   trajectory?: TrajectoryPoint[];
   useTrajectory?: boolean;
   minVal: number;
@@ -329,10 +469,18 @@ export function buildBoreholeRingSamples(
     const radius = computeRingRadius(caliVal, opts.baseRadius, bitSizeVal, opts.useCaliperMesh);
 
     const rawGr = opts.grSeries ? opts.grSeries[sampleIdx] : undefined;
-    const grNorm = isValidSample(rawGr) ? normalizeCurveSample(rawGr, 0, 150, false) : -1;
+    const grVal = isValidSample(rawGr) ? rawGr : null;
+    const grNorm = grVal !== null ? normalizeCurveSample(grVal, 0, 150, false) : -1;
 
     const rawRt = opts.rtSeries ? opts.rtSeries[sampleIdx] : undefined;
-    const rtNorm = isValidSample(rawRt) ? normalizeCurveSample(rawRt, 0.2, 2000, true) : -1;
+    const rtVal = isValidSample(rawRt) ? rawRt : null;
+    const rtNorm = rtVal !== null ? normalizeCurveSample(rtVal, 0.2, 2000, true) : -1;
+
+    const rawRhob = opts.rhobSeries ? opts.rhobSeries[sampleIdx] : undefined;
+    const rhobVal = isValidSample(rawRhob) ? rawRhob : null;
+
+    const rawNphi = opts.nphiSeries ? opts.nphiSeries[sampleIdx] : undefined;
+    const nphiVal = isValidSample(rawNphi) ? rawNphi : null;
 
     rings.push({
       depth,
@@ -345,6 +493,10 @@ export function buildBoreholeRingSamples(
       caliVal,
       bitSizeVal,
       radius,
+      grVal,
+      rtVal,
+      rhobVal,
+      nphiVal,
       grNorm,
       rtNorm,
     });

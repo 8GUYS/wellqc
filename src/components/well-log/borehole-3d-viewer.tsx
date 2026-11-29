@@ -21,7 +21,10 @@ import { isValidSample } from "./petrophysical-fills";
 import {
   COLOR_PALETTES,
   ColorPaletteId,
+  BoreholeRingSample,
+  FormationClassification,
   buildBoreholeRingSamples,
+  classifyFormationAtDepth,
   computeMinimumCurvaturePath,
   getDefaultPaletteForCurve,
   sampleColorMap,
@@ -153,10 +156,22 @@ export function Borehole3DViewer({
 
   const grCurveKey = useMemo(() => findKey(["GR"], "GAMMA"), [curveKeys]);
   const rtCurveKey = useMemo(() => findKey(["RT", "ILD", "LLD"], "RESISTIVITY"), [curveKeys]);
+  const rhobCurveKey = useMemo(() => findKey(["RHOB", "RHOZ", "DEN"], "DENSITY"), [curveKeys]);
+  const nphiCurveKey = useMemo(() => findKey(["NPHI", "TNPH", "NEU"], "POROSITY"), [curveKeys]);
   const caliCurveKey = useMemo(() => findKey(["CALI", "CAL"], "CALIPER"), [curveKeys]);
   const bsCurveKey = useMemo(() => findKey(["BS", "BIT", "BITSIZE"]), [curveKeys]);
   const inclCurveKey = useMemo(() => findKey(["INCL", "DEV", "DEVI", "INC"]), [curveKeys]);
   const azimCurveKey = useMemo(() => findKey(["AZIM", "AZI", "HAZI"]), [curveKeys]);
+
+  // Live 3D Hover Inspection State (borehole facies + direct anomaly ring hover)
+  const [hoverInfo, setHoverInfo] = useState<{
+    x: number;
+    y: number;
+    ring: BoreholeRingSample;
+    classification: FormationClassification;
+    hoveredAnomaly: NonNullable<Borehole3DViewerProps["anomalies"]>[number] | null;
+    overlappingAnomalies: NonNullable<Borehole3DViewerProps["anomalies"]>;
+  } | null>(null);
 
   const defaultCurveKey = grCurveKey || rtCurveKey || curveKeys[0] || "";
 
@@ -228,6 +243,8 @@ export function Borehole3DViewer({
         bitSizeSeries: bsCurveKey ? curvesData.curves[bsCurveKey] : undefined,
         grSeries: grCurveKey ? curvesData.curves[grCurveKey] : undefined,
         rtSeries: rtCurveKey ? curvesData.curves[rtCurveKey] : undefined,
+        rhobSeries: rhobCurveKey ? curvesData.curves[rhobCurveKey] : undefined,
+        nphiSeries: nphiCurveKey ? curvesData.curves[nphiCurveKey] : undefined,
         trajectory,
         useTrajectory: useTrajectory && Boolean(inclCurveKey),
         minVal,
@@ -247,6 +264,8 @@ export function Borehole3DViewer({
       bsCurveKey,
       grCurveKey,
       rtCurveKey,
+      rhobCurveKey,
+      nphiCurveKey,
       curvesData.curves,
       trajectory,
       useTrajectory,
@@ -418,6 +437,7 @@ export function Borehole3DViewer({
     disposables.push(boreholeGeo, boreholeMat);
 
     // --- 2. Petrel-Style 3D Extruded Log Ribbons (GR West Fin & RT East Fin) ---
+    const ribbonMeshes: THREE.Mesh[] = [];
     if (showLogRibbons) {
       const buildRibbon = (
         getNorm: (s: (typeof ringSamples)[number]) => number,
@@ -486,7 +506,9 @@ export function Borehole3DViewer({
           opacity: 0.9,
           side: THREE.DoubleSide,
         });
-        scene.add(new THREE.Mesh(geo, mat));
+        const ribMesh = new THREE.Mesh(geo, mat);
+        scene.add(ribMesh);
+        ribbonMeshes.push(ribMesh);
         disposables.push(geo, mat);
       };
 
@@ -549,14 +571,15 @@ export function Borehole3DViewer({
       disposables.push(texture, material);
     }
 
-    // --- 5. 3D Anomaly Hazard Halo Rings ---
+    // --- 5. 3D Anomaly Hazard Halo Rings (Hoverable & Clickable) ---
+    const anomalyMeshes: THREE.Mesh[] = [];
     if (showAnomalies && anomalies.length > 0) {
       const visibleAnoms = anomalies
         .filter((a) => a.depthStart >= winMinDepth && a.depthStart <= winMaxDepth)
         .slice(0, 40);
-      const haloGeo = new THREE.TorusGeometry(BASE_RADIUS * radiusScale * 1.48, 0.045, 10, 40);
-      const critMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.85 });
-      const warnMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.75 });
+      const haloGeo = new THREE.TorusGeometry(BASE_RADIUS * radiusScale * 1.48, 0.065, 12, 40);
+      const critMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.88 });
+      const warnMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.78 });
       disposables.push(haloGeo, critMat, warnMat);
 
       for (const a of visibleAnoms) {
@@ -566,9 +589,24 @@ export function Borehole3DViewer({
         const halo = new THREE.Mesh(haloGeo, a.severity === "CRITICAL" ? critMat : warnMat);
         halo.rotation.x = Math.PI / 2;
         halo.position.set(ringSamples[rIdx].centerX, ringY, ringSamples[rIdx].centerZ);
+        halo.userData = { anomaly: a, ringIdx: rIdx, ringY };
         scene.add(halo);
+        anomalyMeshes.push(halo);
       }
     }
+
+    // --- 5b. Live 3D Hover Preview Ring ---
+    const hoverRingGeo = new THREE.TorusGeometry(BASE_RADIUS * radiusScale * 1.65, 0.035, 10, 48);
+    const hoverRingMat = new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const hoverRing = new THREE.Mesh(hoverRingGeo, hoverRingMat);
+    hoverRing.rotation.x = Math.PI / 2;
+    hoverRing.visible = false;
+    scene.add(hoverRing);
+    disposables.push(hoverRingGeo, hoverRingMat);
 
     // --- 6. Interactive Depth Horizon Slicer Ring ---
     const slicerGroup = new THREE.Group();
@@ -603,22 +641,142 @@ export function Borehole3DViewer({
     slicerGroupRef.current = slicerGroup;
     disposables.push(slicerRingGeo, slicerRingMat, discGeo, discMat);
 
-    // --- 7. Direct 3D Click Raycasting onto Borehole Mesh ---
+    // --- 7. Direct 3D Hover & Click Raycasting (Anomaly Rings + Borehole + Log Ribbons) ---
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
     let downPos = { x: 0, y: 0 };
+    let isDragging = false;
+    let hoveredHaloMesh: THREE.Mesh | null = null;
+    let hoverRafId = 0;
+
+    const resetHoveredHalo = () => {
+      if (hoveredHaloMesh) {
+        hoveredHaloMesh.scale.setScalar(1.0);
+        hoveredHaloMesh = null;
+      }
+    };
 
     const handlePointerDown = (e: PointerEvent) => {
       downPos = { x: e.clientX, y: e.clientY };
+      isDragging = true;
     };
+
+    const handlePointerMove = (e: PointerEvent) => {
+      if (isDragging && Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 5) {
+        hoverRing.visible = false;
+        resetHoveredHalo();
+        setHoverInfo(null);
+        return;
+      }
+
+      if (hoverRafId) return;
+      const clientX = e.clientX;
+      const clientY = e.clientY;
+      hoverRafId = requestAnimationFrame(() => {
+        hoverRafId = 0;
+        const rect = renderer.domElement.getBoundingClientRect();
+        pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+        pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+        raycaster.setFromCamera(pointer, camera);
+
+        // Priority 1: Direct hover on 3D Anomaly Halo Rings
+        const anomHits = anomalyMeshes.length > 0 ? raycaster.intersectObjects(anomalyMeshes, false) : [];
+        if (anomHits.length > 0) {
+          const mesh = anomHits[0].object as THREE.Mesh;
+          if (hoveredHaloMesh && hoveredHaloMesh !== mesh) {
+            hoveredHaloMesh.scale.setScalar(1.0);
+          }
+          mesh.scale.setScalar(1.16);
+          hoveredHaloMesh = mesh;
+
+          const anom = mesh.userData.anomaly as NonNullable<Borehole3DViewerProps["anomalies"]>[number];
+          const rIdx = mesh.userData.ringIdx as number;
+          const ring = ringSamples[rIdx];
+          hoverRing.visible = true;
+          hoverRing.position.set(ring.centerX, mesh.userData.ringY as number, ring.centerZ);
+
+          const classification = classifyFormationAtDepth({
+            grVal: ring.grVal,
+            rtVal: ring.rtVal,
+            rhobVal: ring.rhobVal,
+            nphiVal: ring.nphiVal,
+            caliVal: ring.caliVal,
+            bitSizeVal: ring.bitSizeVal,
+          });
+          const overlapping = anomalies.filter(
+            (a) => ring.depth >= a.depthStart - 2 && ring.depth <= (a.depthEnd ?? a.depthStart) + 2
+          );
+          renderer.domElement.style.cursor = "pointer";
+          setHoverInfo({
+            x: clientX - rect.left,
+            y: clientY - rect.top,
+            ring,
+            classification,
+            hoveredAnomaly: anom,
+            overlappingAnomalies: overlapping,
+          });
+          return;
+        }
+
+        resetHoveredHalo();
+
+        // Priority 2: Hover on Borehole Cylinder or Radial Log Ribbons
+        const surfaceHits = raycaster.intersectObjects([boreholeMesh, ...ribbonMeshes], false);
+        if (surfaceHits.length > 0) {
+          const hitY = surfaceHits[0].point.y;
+          const pct = Math.max(0, Math.min(100, ((CYLINDER_HEIGHT / 2 - hitY) / CYLINDER_HEIGHT) * 100));
+          const rIdx = Math.min(numRings - 1, Math.max(0, Math.round((pct / 100) * (numRings - 1))));
+          const ring = ringSamples[rIdx];
+
+          hoverRing.visible = true;
+          hoverRing.position.set(ring.centerX, hitY, ring.centerZ);
+
+          const classification = classifyFormationAtDepth({
+            grVal: ring.grVal,
+            rtVal: ring.rtVal,
+            rhobVal: ring.rhobVal,
+            nphiVal: ring.nphiVal,
+            caliVal: ring.caliVal,
+            bitSizeVal: ring.bitSizeVal,
+          });
+          const overlapping = anomalies.filter(
+            (a) => ring.depth >= a.depthStart - 2 && ring.depth <= (a.depthEnd ?? a.depthStart) + 2
+          );
+
+          renderer.domElement.style.cursor = "crosshair";
+          setHoverInfo({
+            x: clientX - rect.left,
+            y: clientY - rect.top,
+            ring,
+            classification,
+            hoveredAnomaly: null,
+            overlappingAnomalies: overlapping,
+          });
+        } else {
+          hoverRing.visible = false;
+          renderer.domElement.style.cursor = "grab";
+          setHoverInfo(null);
+        }
+      });
+    };
+
+    const handlePointerLeave = () => {
+      isDragging = false;
+      hoverRing.visible = false;
+      resetHoveredHalo();
+      setHoverInfo(null);
+    };
+
     const handlePointerUp = (e: PointerEvent) => {
+      isDragging = false;
       const dist = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
       if (dist > 6) return; // ignore orbit drags
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
-      const hits = raycaster.intersectObject(boreholeMesh, false);
+
+      const hits = raycaster.intersectObjects([...anomalyMeshes, boreholeMesh, ...ribbonMeshes], false);
       if (hits.length > 0) {
         const hitY = hits[0].point.y;
         const pct = Math.max(0, Math.min(100, ((CYLINDER_HEIGHT / 2 - hitY) / CYLINDER_HEIGHT) * 100));
@@ -627,7 +785,10 @@ export function Borehole3DViewer({
         onDepthSelectRef.current?.(resolvedDepth);
       }
     };
+
     renderer.domElement.addEventListener("pointerdown", handlePointerDown);
+    renderer.domElement.addEventListener("pointermove", handlePointerMove);
+    renderer.domElement.addEventListener("pointerleave", handlePointerLeave);
     renderer.domElement.addEventListener("pointerup", handlePointerUp);
 
     // ResizeObserver
@@ -654,7 +815,10 @@ export function Borehole3DViewer({
 
     return () => {
       cancelAnimationFrame(animId);
+      if (hoverRafId) cancelAnimationFrame(hoverRafId);
       renderer.domElement.removeEventListener("pointerdown", handlePointerDown);
+      renderer.domElement.removeEventListener("pointermove", handlePointerMove);
+      renderer.domElement.removeEventListener("pointerleave", handlePointerLeave);
       renderer.domElement.removeEventListener("pointerup", handlePointerUp);
       resizeObserver.disconnect();
       controls.dispose();
@@ -718,7 +882,7 @@ export function Borehole3DViewer({
               3D Borehole Cylinder &amp; Petrel Log Ribbons — {wellName}
             </h4>
             <p className="text-[11px] font-mono text-wellqc-muted">
-              Click borehole to snap depth • Drag to orbit 360° • Scroll to zoom • {ringSamples.length} depth rings
+              Hover borehole or anomaly rings to inspect rock, water &amp; pay • Click to lock depth • {ringSamples.length} rings
             </p>
           </div>
         </div>
@@ -823,6 +987,124 @@ export function Borehole3DViewer({
               <span>{maxVal}</span>
             </div>
           </div>
+
+          {/* Live 3D Hover Tooltip: Lithology (Sand / Shale / Rock), Fluid (Water / Pay) & Anomaly Diagnostics */}
+          {hoverInfo && (
+            <div
+              className="absolute z-30 pointer-events-none w-72 bg-slate-950/95 backdrop-blur-xl border border-cyan-500/40 rounded-2xl shadow-2xl p-3.5 font-mono text-[11px] space-y-2.5"
+              style={{
+                left: `${Math.min(
+                  Math.max(12, hoverInfo.x + 18),
+                  Math.max(12, (mountRef.current?.clientWidth || 640) - 304)
+                )}px`,
+                top: `${Math.min(
+                  Math.max(12, hoverInfo.y - 20),
+                  Math.max(12, (mountRef.current?.clientHeight || 580) - 240)
+                )}px`,
+              }}
+            >
+              {/* Header Depth */}
+              <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
+                <div className="flex items-center gap-1.5 text-cyan-400 font-black text-xs">
+                  <Crosshair className="w-3.5 h-3.5" />
+                  <span>{hoverInfo.ring.depth.toFixed(1)} {depthUnit}</span>
+                </div>
+                {hoverInfo.hoveredAnomaly ? (
+                  <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[9px] font-black uppercase">
+                    ANOMALY RING
+                  </span>
+                ) : (
+                  <span className="text-[9px] text-slate-400">Click to Lock Depth</span>
+                )}
+              </div>
+
+              {/* Highlighted Anomaly Diagnostic Banner (when hovering an anomaly ring or anomalous interval) */}
+              {(hoverInfo.hoveredAnomaly || hoverInfo.overlappingAnomalies.length > 0) && (() => {
+                const anom = hoverInfo.hoveredAnomaly || hoverInfo.overlappingAnomalies[0];
+                const isCrit = anom.severity === "CRITICAL";
+                return (
+                  <div
+                    className={`p-2 rounded-xl border space-y-1 ${
+                      isCrit
+                        ? "bg-rose-500/15 border-rose-500/40 text-rose-200"
+                        : "bg-amber-500/15 border-amber-500/40 text-amber-200"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[10px] font-black uppercase">
+                      <span className="flex items-center gap-1 truncate">
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        <span>{anom.anomalyType.replace(/_/g, " ")}</span>
+                      </span>
+                      <span className="shrink-0 opacity-80">{anom.curveMnemonic}</span>
+                    </div>
+                    <p className="text-[10px] font-sans leading-snug text-slate-200">
+                      {anom.description}
+                    </p>
+                  </div>
+                );
+              })()}
+
+              {/* Petrophysical Facies & Fluid Interpretation */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-400 text-[10px]">Rock / Facies:</span>
+                  <span className="flex items-center gap-1.5 font-bold text-right truncate" style={{ color: hoverInfo.classification.lithologyColor }}>
+                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: hoverInfo.classification.lithologyColor }} />
+                    <span className="truncate">{hoverInfo.classification.lithology}</span>
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-400 text-[10px]">Fluid Content:</span>
+                  <span className="flex items-center gap-1.5 font-bold text-right truncate" style={{ color: hoverInfo.classification.fluidColor }}>
+                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: hoverInfo.classification.fluidColor }} />
+                    <span className="truncate">{hoverInfo.classification.fluid}</span>
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-400 text-[10px]">Borehole:</span>
+                  <span className="font-bold text-right truncate" style={{ color: hoverInfo.classification.boreholeColor }}>
+                    {hoverInfo.classification.boreholeState}
+                  </span>
+                </div>
+              </div>
+
+              {/* Multi-Curve Readings Grid */}
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1 pt-1.5 border-t border-slate-800 text-[10px]">
+                {hoverInfo.ring.grVal !== null && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">GR:</span>
+                    <span className="text-yellow-300 font-bold">{hoverInfo.ring.grVal.toFixed(1)} gAPI</span>
+                  </div>
+                )}
+                {hoverInfo.ring.rtVal !== null && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">RT:</span>
+                    <span className="text-rose-300 font-bold">{hoverInfo.ring.rtVal.toFixed(2)} Ω·m</span>
+                  </div>
+                )}
+                {hoverInfo.ring.rhobVal !== null && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">RHOB:</span>
+                    <span className="text-amber-300 font-bold">{hoverInfo.ring.rhobVal.toFixed(2)} g/cc</span>
+                  </div>
+                )}
+                {hoverInfo.ring.nphiVal !== null && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">NPHI:</span>
+                    <span className="text-sky-300 font-bold">{hoverInfo.ring.nphiVal.toFixed(2)}</span>
+                  </div>
+                )}
+                {hoverInfo.ring.caliVal !== null && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">CALI:</span>
+                    <span className="text-purple-300 font-bold">{hoverInfo.ring.caliVal.toFixed(2)} in</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Right Controls & Live Horizon Telemetry Sidebar */}

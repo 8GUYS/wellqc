@@ -1,5 +1,6 @@
 import {
   buildBoreholeRingSamples,
+  classifyFormationAtDepth,
   computeMinimumCurvaturePath,
   computeRingRadius,
   getDefaultPaletteForCurve,
@@ -95,5 +96,50 @@ describe("3D Borehole Cylinder & Caliper Mesh Utilities", () => {
     expect(rings[0].radius).toBeCloseTo(1.2, 3);
     expect(rings[0].grNorm).toBeCloseTo(0.4, 3);
     expect(rings[0].rtNorm).toBeCloseTo(0.5, 3);
+  });
+
+  test("classifyFormationAtDepth identifies clean sand pay, water sand, rocky carbonate, and marine shale", () => {
+    const paySand = classifyFormationAtDepth({
+      grVal: 28,
+      rtVal: 85,
+      rhobVal: 2.12,
+      nphiVal: 0.16,
+      caliVal: 8.6,
+      bitSizeVal: 8.5,
+    });
+    expect(paySand.lithology).toContain("Sandstone");
+    expect(paySand.fluid).toContain("Gas / Light Hydrocarbon");
+
+    const waterSand = classifyFormationAtDepth({
+      grVal: 32,
+      rtVal: 1.4,
+      rhobVal: 2.32,
+      nphiVal: 0.28,
+      caliVal: 8.5,
+      bitSizeVal: 8.5,
+    });
+    expect(waterSand.lithology).toContain("Sandstone");
+    expect(waterSand.fluid).toContain("Water-Bearing");
+
+    const tightRock = classifyFormationAtDepth({
+      grVal: 22,
+      rtVal: 120,
+      rhobVal: 2.74,
+      nphiVal: 0.04,
+      caliVal: 8.5,
+      bitSizeVal: 8.5,
+    });
+    expect(tightRock.lithology).toContain("Carbonate");
+
+    const washedShale = classifyFormationAtDepth({
+      grVal: 125,
+      rtVal: 2.0,
+      rhobVal: 2.48,
+      nphiVal: 0.42,
+      caliVal: 11.2,
+      bitSizeVal: 8.5,
+    });
+    expect(washedShale.lithology).toContain("Shale");
+    expect(washedShale.boreholeState).toContain("Severe Washout");
   });
 });

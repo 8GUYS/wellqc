@@ -1,8 +1,8 @@
-# WellQC 🛢️
+# WellQC+ (WellQCPlus) 🛢️
 
-> **Enterprise-Grade AI-Powered Well Log Quality Assurance Platform**
+> **Enterprise-Grade AI-Powered Well Log Quality Assurance & 3D Borehole Visualization Platform**
 
-WellQC is a full-stack cloud platform that automatically validates, cleans, standardises, and analyses **LAS (Log ASCII Standard)** well log files before consumption by petrophysicists and geoscientists. Styled after industry software from SLB, Palantir Foundry, and Microsoft Fabric, it provides complete automated QA/QC workflows, interactive log track rendering, AI anomaly detection, standardisation management, enterprise reporting, and a Paystack-powered Nigerian and global payment portal.
+WellQC+ is a full-stack cloud platform that automatically validates, cleans, standardises, visualises (2D API RP 31 & 3D WebGL Borehole), and analyses **LAS (Log ASCII Standard)** well log files before consumption by petrophysicists and geoscientists. Styled after industry software from SLB Techlog/Petrel, Palantir Foundry, and Microsoft Fabric, it provides complete automated QA/QC workflows, interactive 2D/3D log rendering, AI anomaly detection, case-preserving standardisation management, gated enterprise client onboarding, NUPRC regulatory reporting, and a Paystack-powered Nigerian and global billing portal.
 
 ---
 
@@ -38,19 +38,20 @@ WellQC is a full-stack cloud platform that automatically validates, cleans, stan
   - Cubic Spline, Linear Interpolation, Mean Fill, Median Fill, Row Dropping
   - Ground-truth masking cross-validation computing RMSE, MAE, R², Variance Preservation %, and Execution Speed
 
-### 📊 Interactive Petrophysical Log Viewer & Dynamic Track Selector
-- **Dynamic Multi-Curve Track Viewer** — dynamically renders any and all available curve channels from the uploaded LAS dataset (GR, RT, RHOB, NPHI, DT, CALI, SP, PEF, and custom logging mnemonics).
-- **Interactive Track Toolbar & Dropdown Selector**:
-  - Multi-select dropdown button displaying active and total track counts.
-  - Search filter input to instantly locate curves in complex multi-channel logging suites.
-  - Quick presets: **Standard 3 (GR, RT, DT)**, **Select All**, and **Clear All**.
-  - One-click **"Only"** isolation button on each curve item to instantly focus on an individual log track.
-- **Inline Track Controls**: Per-track header `<select>` dropdown to seamlessly hot-swap curves in place, plus a close button (`✕`) to dismiss individual tracks.
-- **Log Scales & Visualizations**:
-  - Dynamic linear and logarithmic scale handling (e.g. logarithmic for resistivity channels).
-  - Density vs Porosity (RHOB/NPHI) crossover with missing gap overlays.
-  - **Anomaly Ribbon**: Depth-indexed flags with interactive tooltips correlating anomalies to wireline depths.
-- **Dual View Modes**: **Classic Paper Log View** and **Dark Subsurface View**.
+### 📊 Interactive API RP 31 Wireline Viewer & 3D WebGL Borehole Engine
+- **API RP 31 Petrophysical Shading & Hatch Patterns**:
+  - **Gamma Ray (`GR`) Lithology Ramp**: Yellow clean sandstone to olive silt and dark shale, layered with authentic USGS sandstone stipple and shale dash SVG hatch patterns.
+  - **Resistivity (`RT`) Hydrocarbon Shading**: True 4-decade logarithmic sub-decade gridlines (`0.2 – 2000 Ω·m`) with brine-to-hydrocarbon pay gradient shading.
+  - **Density-Neutron (`RHOB`–`NPHI`) Crossover Overlay**: Automatically overlays an inverted dashed `NPHI` trace on `RHOB` tracks with Canary Yellow gas/hydrocarbon crossover shading.
+  - **Caliper (`CALI`) Washout & Mudcake Shading**: Dashed bit-size gauge reference line highlighting washouts and mudcake.
+  - **Standard Vertical Scales & Curve Wrapping**: One-click `1:200`, `1:500`, and `1:1000` vertical wireline scales, off-scale backup curve wrapping, and scroll-isolated sticky headers/depth columns.
+- **Interactive 3D WebGL Borehole Viewer (`Three.js`)**:
+  - 360° rotatable borehole cylinder colored by any selected curve across 4 petrophysical palettes (*Lithology*, *Hydrocarbon*, *Thermal*, *Viridis*).
+  - **Caliper Washout 3D Mesh**: Dynamically shapes the 3D cylinder radius from `CALI` vs. auto-detected `BS` (or selectable $17.5^{\prime\prime}/12.25^{\prime\prime}/8.5^{\prime\prime}/6.0^{\prime\prime}$ bit sizes) with a reference gauge wireframe.
+  - **Petrel-Style 3D Extruded Log Ribbons**: Radial `GR` (West) and `RT` (East) curve fins projecting off the borehole cylinder.
+  - **Live 3D Hover Inspection & Raycasting**: Hover anywhere on the borehole, ribbons, or red/amber **3D Anomaly Halo Rings** to inspect classified rock/facies (sand, shale, dense carbonate), fluid content (brine vs. hydrocarbon pay), borehole condition, and full anomaly diagnostics.
+  - **Depth Focus Window & Minimum Curvature 3D Trajectory**: Dual-range pay-zone clipping sliders and SPE Minimum Curvature 3D trajectory rendering (`INCL`/`AZIM`) with live `TVD/MD` readouts.
+- **Dynamic Track Selector & Dual Modes**: Multi-select curve dropdown with instant search, inline hot-swap, **Classic Paper** and **Dark Modern** modes, plus **Split View** and **Data Table** layouts.
 
 ### 🚀 Streamlined Data Upload Flow & Database Auto-Persistence
 - **Direct Post-Auth Focus**: User login, registration, and email verification immediately route directly to the Data Upload workstation (`/upload`).
@@ -112,12 +113,13 @@ WellQC is a full-stack cloud platform that automatically validates, cleans, stan
 ### Frontend
 | Technology | Version | Purpose |
 |---|---|---|
-| [Next.js](https://nextjs.org/) | ^15.0.3 | Full-stack React framework with App Router & Turbopack |
-| [React](https://react.dev/) | ^19.0.0 | UI component library |
-| [TypeScript](https://www.typescriptlang.org/) | ^5.6.3 | Type-safe development across the entire codebase |
-| [Tailwind CSS](https://tailwindcss.com/) | ^3.4.15 | Utility-first CSS with enterprise dark theme |
-| [Framer Motion](https://www.framer.com/motion/) | ^11.11.17 | Smooth animations & micro-interactions |
-| [Lucide React](https://lucide.dev/) | ^0.460.0 | Consistent icon system |
+| [Next.js](https://nextjs.org/) | ^16.4.6 | Full-stack React framework with App Router & Turbopack |
+| [React](https://react.dev/) | ^19.2.8 | UI component library |
+| [TypeScript](https://www.typescriptlang.org/) | ^5.x | Type-safe development across the entire codebase |
+| [Tailwind CSS](https://tailwindcss.com/) | ^4 | Utility-first CSS with enterprise light & dark themes |
+| [Three.js](https://threejs.org/) | ^0.187.0 | Interactive 3D WebGL borehole cylinder, caliper mesh & log ribbons |
+| [Framer Motion](https://www.framer.com/motion/) | ^13.1.1 | Smooth on-scroll reveals & crossfade transitions |
+| [Lucide React](https://lucide.dev/) | ^1.35.0 | Consistent icon system |
 | [Recharts](https://recharts.org/) | ^2.13.3 | Petrophysical chart and log track rendering |
 
 ### Progressive Web App (PWA) & Offline

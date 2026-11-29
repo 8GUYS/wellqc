@@ -1311,8 +1311,8 @@ export function WellLogViewer({
               </div>
             </div>
             <div className="w-36 text-right text-xs font-sans hidden md:block">
-              Scale 1:500 Wireline <br />
-              <span className="text-[10px] text-slate-600">WellQC Telemetry</span>
+              Scale 1:{Math.round(500 / zoomLevel)} Wireline <br />
+              <span className="text-[10px] text-slate-600">WellQC+ Telemetry</span>
             </div>
           </div>
 
@@ -1329,10 +1329,10 @@ export function WellLogViewer({
             style={{ height: `${paneHeight + 115}px`, maxHeight: `${VIEWPORT_HEIGHT + 115}px` }}
           >
             <div style={{ minWidth: isMultiTrack ? `${totalLogWidth}px` : "100%", width: isMultiTrack ? "max-content" : "100%" }}>
-              {/* Log Track Header Box — sticky top-0 to remain anchored during vertical scroll */}
-              <div className="sticky top-0 z-30 flex border-b-2 border-black bg-white text-black font-sans font-bold text-center text-xs">
-                {/* Depth Header — sticky left-0 and top-0 so depth indicator is ALWAYS visible */}
-                <div className="sticky left-0 z-40 w-20 md:w-24 shrink-0 border-r-2 border-black p-2 flex flex-col justify-between bg-slate-100 shadow-[2px_0_4px_rgba(0,0,0,0.08)]">
+              {/* Log Track Header Box — sticky top-0 z-40 so scrolled log content always slides cleanly underneath */}
+              <div className="sticky top-0 z-40 flex border-b-2 border-black bg-white text-black font-sans font-bold text-center text-xs shadow-[0_2px_6px_rgba(0,0,0,0.08)]">
+                {/* Depth Header — sticky left-0 and top-0 z-50 so depth indicator is ALWAYS visible */}
+                <div className="sticky left-0 z-50 w-20 md:w-24 shrink-0 border-r-2 border-black p-2 flex flex-col justify-between bg-slate-100 shadow-[2px_0_4px_rgba(0,0,0,0.08)]">
                   <div>Depth</div>
                   <div className="text-sm font-black">{depthUnit.toLowerCase()}</div>
                 </div>
@@ -1404,14 +1404,14 @@ export function WellLogViewer({
                 )}
               </div>
 
-              {/* Main Log Grid Body (Windowed Rendering) */}
+              {/* Main Log Grid Body (Windowed Rendering, isolated z-10 stacking context strictly below sticky z-40 header) */}
               <div
                 onMouseMove={(e) => handleTrackMouseMove(e)}
                 onMouseLeave={handleTrackMouseLeave}
                 onTouchMove={(e) => handleTrackTouchMove(e)}
                 onTouchEnd={handleTrackMouseLeave}
                 onClick={handleTrackClick}
-                className="relative bg-white"
+                className="relative z-10 overflow-hidden bg-white isolate"
                 style={{ height: `${svgHeight}px` }}
               >
                 {/* Background Graph Grid Pattern */}
@@ -1458,8 +1458,8 @@ export function WellLogViewer({
                 )}
 
                 <div className="flex h-full relative z-10 font-sans">
-                  {/* Depth Column — sticky left-0 so depth indicator remains visible when scrolling horizontally */}
-                  <div className="sticky left-0 z-20 w-20 md:w-24 shrink-0 border-r-2 border-black bg-slate-50/95 backdrop-blur-sm relative shadow-[2px_0_4px_rgba(0,0,0,0.08)]">
+                  {/* Depth Column — sticky left-0 z-30 (no conflicting relative class) with solid background so scrolled curves never bleed through */}
+                  <div className="sticky left-0 z-30 w-20 md:w-24 shrink-0 border-r-2 border-black bg-slate-50 overflow-hidden shadow-[2px_0_6px_rgba(0,0,0,0.12)]">
                     {depthTicks.map((d) => {
                       const y = mapDepthToY(d);
                       return (
@@ -1479,7 +1479,7 @@ export function WellLogViewer({
                   {selectedTracks.map((track) => (
                     <div
                       key={track.key}
-                      className={`${isMultiTrack ? "w-[200px] shrink-0" : "flex-1 min-w-[180px]"} border-r-2 border-black last:border-r-0 relative`}
+                      className={`${isMultiTrack ? "w-[200px] shrink-0" : "flex-1 min-w-[180px]"} border-r-2 border-black last:border-r-0 relative overflow-hidden`}
                     >
                       {/* Logarithmic Decades Grid */}
                       {track.meta.isLogScale && (
@@ -1493,7 +1493,7 @@ export function WellLogViewer({
 
                       {/* SVG Polyline with non-scaling stroke across width */}
                       <svg
-                        className="w-full h-full overflow-visible relative z-10"
+                        className="w-full h-full overflow-hidden relative z-10"
                         viewBox={`0 0 100 ${svgHeight}`}
                         preserveAspectRatio="none"
                       >
@@ -1575,23 +1575,6 @@ export function WellLogViewer({
                             style={{ top: `${topY}px`, height: `${h}px` }}
                           >
                             <span>MISSING GAP</span>
-                          </div>
-                        );
-                      })}
-
-                      {/* Anomalies on this curve track */}
-                      {track.curveAnomalies.map((an, i) => {
-                        const y = mapDepthToY(an.depthStart);
-                        return (
-                          <div
-                            key={i}
-                            className="absolute right-2 border-2 border-black bg-white px-2 py-1 shadow-lg text-[10px] font-black font-sans flex items-center space-x-1 z-20"
-                            style={{ top: `${y}px`, transform: "translateY(-50%)" }}
-                          >
-                            <span className="w-2 h-2 rounded-full bg-red-600 animate-ping" />
-                            <span className="truncate max-w-[140px] uppercase">
-                              {an.anomalyType.replace(/_/g, " ")}
-                            </span>
                           </div>
                         );
                       })}
@@ -1735,7 +1718,7 @@ export function WellLogViewer({
                     )}
 
                     <svg
-                      className="w-full h-full overflow-visible relative z-10"
+                      className="w-full h-full overflow-hidden relative z-10"
                       viewBox={`0 0 100 ${svgHeight}`}
                       preserveAspectRatio="none"
                     >
@@ -1815,23 +1798,6 @@ export function WellLogViewer({
                           style={{ top: `${topY}px`, height: `${h}px` }}
                         >
                           <span>MISSING DATA GAP</span>
-                        </div>
-                      );
-                    })}
-
-                    {/* Anomalies on this track */}
-                    {track.curveAnomalies.map((an, idx) => {
-                      const y = mapDepthToY(an.depthStart);
-                      return (
-                        <div
-                          key={idx}
-                          className="absolute right-2 border border-red-500/40 bg-red-950/80 px-2 py-0.5 rounded shadow-lg text-[9px] font-bold text-red-200 flex items-center space-x-1 z-20"
-                          style={{ top: `${y}px`, transform: "translateY(-50%)" }}
-                        >
-                          <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-ping" />
-                          <span className="truncate max-w-[120px] uppercase">
-                            {an.anomalyType.replace(/_/g, " ")}
-                          </span>
                         </div>
                       );
                     })}

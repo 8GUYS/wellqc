@@ -85,6 +85,19 @@ function getCurveRange(mnemonic: string, category: string, series: number[]) {
   return { minVal: 0, maxVal: 100, isLogScale: false };
 }
 
+function findCurveKey(curveKeys: string[], targets: string[], cat?: string): string | null {
+  return (
+    curveKeys.find((k) => {
+      const std = standardiseMnemonic(k);
+      return (
+        targets.includes(std.standardMnemonic.toUpperCase()) ||
+        targets.includes(k.trim().toUpperCase()) ||
+        (cat ? std.category === cat : false)
+      );
+    }) || null
+  );
+}
+
 /** Creates a crisp canvas-textured 3D sprite label for depth axis ticks. */
 function createDepthSprite(text: string): { sprite: THREE.Sprite; texture: THREE.CanvasTexture; material: THREE.SpriteMaterial } {
   const canvas = document.createElement("canvas");
@@ -144,29 +157,21 @@ export function Borehole3DViewer({
   );
 
   // Detect key petrophysical curves automatically
-  const findKey = (targets: string[], cat?: string) =>
-    curveKeys.find((k) => {
-      const std = standardiseMnemonic(k);
-      return (
-        targets.includes(std.standardMnemonic.toUpperCase()) ||
-        targets.includes(k.trim().toUpperCase()) ||
-        (cat ? std.category === cat : false)
-      );
-    }) || null;
-
-  const grCurveKey = useMemo(() => findKey(["GR"], "GAMMA"), [curveKeys]);
-  const rtCurveKey = useMemo(() => findKey(["RT", "ILD", "LLD"], "RESISTIVITY"), [curveKeys]);
-  const rhobCurveKey = useMemo(() => findKey(["RHOB", "RHOZ", "DEN"], "DENSITY"), [curveKeys]);
-  const nphiCurveKey = useMemo(() => findKey(["NPHI", "TNPH", "NEU"], "POROSITY"), [curveKeys]);
-  const caliCurveKey = useMemo(() => findKey(["CALI", "CAL"], "CALIPER"), [curveKeys]);
-  const bsCurveKey = useMemo(() => findKey(["BS", "BIT", "BITSIZE"]), [curveKeys]);
-  const inclCurveKey = useMemo(() => findKey(["INCL", "DEV", "DEVI", "INC"]), [curveKeys]);
-  const azimCurveKey = useMemo(() => findKey(["AZIM", "AZI", "HAZI"]), [curveKeys]);
+  const grCurveKey = useMemo(() => findCurveKey(curveKeys, ["GR"], "GAMMA"), [curveKeys]);
+  const rtCurveKey = useMemo(() => findCurveKey(curveKeys, ["RT", "ILD", "LLD"], "RESISTIVITY"), [curveKeys]);
+  const rhobCurveKey = useMemo(() => findCurveKey(curveKeys, ["RHOB", "RHOZ", "DEN"], "DENSITY"), [curveKeys]);
+  const nphiCurveKey = useMemo(() => findCurveKey(curveKeys, ["NPHI", "TNPH", "NEU"], "POROSITY"), [curveKeys]);
+  const caliCurveKey = useMemo(() => findCurveKey(curveKeys, ["CALI", "CAL"], "CALIPER"), [curveKeys]);
+  const bsCurveKey = useMemo(() => findCurveKey(curveKeys, ["BS", "BIT", "BITSIZE"]), [curveKeys]);
+  const inclCurveKey = useMemo(() => findCurveKey(curveKeys, ["INCL", "DEV", "DEVI", "INC"]), [curveKeys]);
+  const azimCurveKey = useMemo(() => findCurveKey(curveKeys, ["AZIM", "AZI", "HAZI"]), [curveKeys]);
 
   // Live 3D Hover Inspection State (borehole facies + direct anomaly ring hover)
   const [hoverInfo, setHoverInfo] = useState<{
     x: number;
     y: number;
+    containerW: number;
+    containerH: number;
     ring: BoreholeRingSample;
     classification: FormationClassification;
     hoveredAnomaly: NonNullable<Borehole3DViewerProps["anomalies"]>[number] | null;
@@ -285,20 +290,19 @@ export function Borehole3DViewer({
   const winMaxDepth = ringSamples[ringSamples.length - 1]?.depth ?? fullMaxDepth;
   const winSpan = Math.max(1e-6, winMaxDepth - winMinDepth);
 
-  // Sync external selectedDepth into slicer if within active window
-  useEffect(() => {
-    if (selectedDepth !== null && selectedDepth !== undefined && winSpan > 0) {
-      const pct = Math.max(0, Math.min(100, ((selectedDepth - winMinDepth) / winSpan) * 100));
-      setSlicePercent(pct);
-    }
-  }, [selectedDepth, winMinDepth, winSpan]);
+  // Derive active slice percentage without synchronous setState-in-effect
+  const externalSlicePct =
+    selectedDepth !== null && selectedDepth !== undefined && winSpan > 0
+      ? Math.max(0, Math.min(100, ((selectedDepth - winMinDepth) / winSpan) * 100))
+      : null;
+  const activeSlicePercent = externalSlicePct !== null ? externalSlicePct : slicePercent;
 
   // Compute live telemetry at current depth slicer position
   const sliceTelemetry = useMemo(() => {
     if (ringSamples.length === 0) return null;
     const idx = Math.min(
       ringSamples.length - 1,
-      Math.max(0, Math.round((slicePercent / 100) * (ringSamples.length - 1)))
+      Math.max(0, Math.round((activeSlicePercent / 100) * (ringSamples.length - 1)))
     );
     const ring = ringSamples[idx];
     const anomsAtDepth = anomalies.filter(
@@ -311,19 +315,19 @@ export function Borehole3DViewer({
       anomalies: anomsAtDepth,
       washoutIn,
     };
-  }, [ringSamples, slicePercent, anomalies]);
+  }, [ringSamples, activeSlicePercent, anomalies]);
 
   // Update slicer 3D ring Y and trajectory center smoothly
   useEffect(() => {
     if (slicerGroupRef.current && ringSamples.length > 0) {
-      const y = CYLINDER_HEIGHT / 2 - (slicePercent / 100) * CYLINDER_HEIGHT;
+      const y = CYLINDER_HEIGHT / 2 - (activeSlicePercent / 100) * CYLINDER_HEIGHT;
       const idx = Math.min(
         ringSamples.length - 1,
-        Math.max(0, Math.round((slicePercent / 100) * (ringSamples.length - 1)))
+        Math.max(0, Math.round((activeSlicePercent / 100) * (ringSamples.length - 1)))
       );
       slicerGroupRef.current.position.set(ringSamples[idx].centerX, y, ringSamples[idx].centerZ);
     }
-  }, [slicePercent, ringSamples]);
+  }, [activeSlicePercent, ringSamples]);
 
   // Build & maintain Three.js WebGL scene
   useEffect(() => {
@@ -334,11 +338,13 @@ export function Borehole3DViewer({
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     } catch {
-      setWebglError("WebGL 3D context is unavailable in this browser environment.");
+      queueMicrotask(() => {
+        setWebglError("WebGL 3D context is unavailable in this browser environment.");
+      });
       return;
     }
 
-    setWebglError(null);
+    queueMicrotask(() => setWebglError(null));
     const width = container.clientWidth || 640;
     const height = container.clientHeight || 580;
 
@@ -710,6 +716,8 @@ export function Borehole3DViewer({
           setHoverInfo({
             x: clientX - rect.left,
             y: clientY - rect.top,
+            containerW: rect.width,
+            containerH: rect.height,
             ring,
             classification,
             hoveredAnomaly: anom,
@@ -747,6 +755,8 @@ export function Borehole3DViewer({
           setHoverInfo({
             x: clientX - rect.left,
             y: clientY - rect.top,
+            containerW: rect.width,
+            containerH: rect.height,
             ring,
             classification,
             hoveredAnomaly: null,
@@ -995,11 +1005,11 @@ export function Borehole3DViewer({
               style={{
                 left: `${Math.min(
                   Math.max(12, hoverInfo.x + 18),
-                  Math.max(12, (mountRef.current?.clientWidth || 640) - 304)
+                  Math.max(12, (hoverInfo.containerW || 640) - 304)
                 )}px`,
                 top: `${Math.min(
                   Math.max(12, hoverInfo.y - 20),
-                  Math.max(12, (mountRef.current?.clientHeight || 580) - 240)
+                  Math.max(12, (hoverInfo.containerH || 580) - 240)
                 )}px`,
               }}
             >
@@ -1346,7 +1356,7 @@ export function Borehole3DViewer({
               min={0}
               max={100}
               step={0.25}
-              value={slicePercent}
+              value={activeSlicePercent}
               onChange={(e) => {
                 const pct = parseFloat(e.target.value);
                 setSlicePercent(pct);

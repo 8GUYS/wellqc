@@ -1,4 +1,4 @@
-# WellQC Database Entity-Relationship Diagram (ERD) & ID Connection Guide
+# WellQC+ (WellQCPlus) Database Entity-Relationship Diagram (ERD) & ID Connection Guide
 
 This document details the complete relational architecture of the WellQC platform based on the Prisma schema, illustrating all entity relationships, key mappings, cascade rules, and multi-tenant isolation pathways.
 
@@ -19,6 +19,7 @@ erDiagram
     USER ||--o{ CUSTOM_ALIAS : "registers (1:N via userId)"
     USER ||--o{ PAYMENT_TRANSACTION : "executes (1:N via userId)"
     USER ||--o{ FORMATION_MARKER : "owns (1:N via ownerId)"
+    USER ||--o{ CLIENT_INVITE : "issues (1:N via createdById)"
 
     FIELD ||--o{ WELL : "contains (1:N via fieldName)"
     OPERATOR ||--o{ WELL : "operates (1:N via operatorName)"
@@ -93,6 +94,24 @@ erDiagram
         string paystackCustomerCode "Customer ID on Paystack"
         datetime paidAt "Settlement timestamp"
         string metadataPayload "JSON string containing audit log and plan details"
+        datetime createdAt
+        datetime updatedAt
+    }
+
+    CLIENT_INVITE {
+        string id PK "uuid"
+        string token UK "Cryptographic onboarding token"
+        string email "Locked corporate recipient email"
+        string company "Verified operating company name"
+        string contactName "Optional contact person"
+        string planTier "PRO or ENTERPRISE"
+        int maxSeats "Authorized team seat count"
+        string status "PENDING, ACCEPTED, EXPIRED, REVOKED"
+        datetime expiresAt "Invitation expiration timestamp"
+        datetime acceptedAt "Account activation timestamp"
+        string createdById FK "references USER(id) [SET NULL]"
+        string leadId "Optional originating demo lead ID"
+        string notes "Admin onboarding notes"
         datetime createdAt
         datetime updatedAt
     }
@@ -452,4 +471,5 @@ WellQC standardizes operational states across both frontend TypeScript definitio
 | Enum | Allowed Values | Description |
 |---|---|---|
 | **`UserRole`** | `ADMIN`, `USER` | Strict binary role access control for platform authorization. |
-| **`ActivityAction`** | `LOGIN`, `LOGOUT`, `REGISTER`, `UPLOAD_LAS`, `COMMIT_WELL`, `EXPORT_LAS`, `EXPORT_CSV`, `EXPORT_PDF`, `QA_REPAIR`, `STANDARDISE`, `PAYMENT_INITIALIZE`, `PAYMENT_SUCCESS`, `ADMIN_VERIFY_EMAIL`, `ADMIN_UPDATE_USER`, `ADMIN_DELETE_USER`, `DEMO_REQUEST`, `CONTACT_INQUIRY`, `SUBSCRIPTION_UPGRADE` | Immutable compliance audit ledger actions recorded in `ActivityLog`. |
+| **`ClientInviteStatus`** | `PENDING`, `ACCEPTED`, `EXPIRED`, `REVOKED` | Lifecycle status of encrypted corporate onboarding links issued via `/admin`. |
+| **`ActivityAction`** | `LOGIN`, `LOGOUT`, `REGISTER`, `UPLOAD_LAS`, `COMMIT_WELL`, `EXPORT_LAS`, `EXPORT_CSV`, `EXPORT_PDF`, `QA_REPAIR`, `STANDARDISE`, `PAYMENT_INITIALIZE`, `PAYMENT_SUCCESS`, `ADMIN_VERIFY_EMAIL`, `ADMIN_UPDATE_USER`, `ADMIN_DELETE_USER`, `DEMO_REQUEST`, `CONTACT_INQUIRY`, `SUBSCRIPTION_UPGRADE`, `CLIENT_INVITE_CREATED`, `CLIENT_INVITE_REVOKED` | Immutable compliance audit ledger actions recorded in `ActivityLog`. |

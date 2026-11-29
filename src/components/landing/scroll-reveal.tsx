@@ -2,11 +2,11 @@
 "use client";
 
 import React from "react";
-import { motion, useReducedMotion, Variants } from "framer-motion";
+import { motion, useReducedMotion, Variants, HTMLMotionProps } from "framer-motion";
 
 export type RevealDirection = "up" | "down" | "left" | "right" | "none";
 
-export interface ScrollRevealProps extends React.HTMLAttributes<HTMLDivElement> {
+export interface ScrollRevealProps extends Omit<HTMLMotionProps<"div">, "children"> {
   children: React.ReactNode;
   direction?: RevealDirection;
   delay?: number;
@@ -77,11 +77,7 @@ export function ScrollReveal({
   const shouldReduceMotion = useReducedMotion();
 
   if (shouldReduceMotion) {
-    return (
-      <div className={className} {...rest}>
-        {children}
-      </div>
-    );
+    return <div className={className}>{children}</div>;
   }
 
   const variants = getVariants(direction, distance, duration, delay);
@@ -93,14 +89,14 @@ export function ScrollReveal({
       viewport={{ once, amount }}
       variants={variants}
       className={className}
-      {...(rest as any)}
+      {...rest}
     >
       {children}
     </motion.div>
   );
 }
 
-export interface StaggerContainerProps extends React.HTMLAttributes<HTMLDivElement> {
+export interface StaggerContainerProps extends Omit<HTMLMotionProps<"div">, "children"> {
   children: React.ReactNode;
   staggerChildren?: number;
   delayChildren?: number;
@@ -121,11 +117,7 @@ export function StaggerContainer({
   const shouldReduceMotion = useReducedMotion();
 
   if (shouldReduceMotion) {
-    return (
-      <div className={className} {...rest}>
-        {children}
-      </div>
-    );
+    return <div className={className}>{children}</div>;
   }
 
   const containerVariants: Variants = {
@@ -146,14 +138,14 @@ export function StaggerContainer({
       viewport={{ once, amount }}
       variants={containerVariants}
       className={className}
-      {...(rest as any)}
+      {...rest}
     >
       {children}
     </motion.div>
   );
 }
 
-export interface StaggerItemProps extends React.HTMLAttributes<HTMLDivElement> {
+export interface StaggerItemProps extends Omit<HTMLMotionProps<"div">, "children"> {
   children: React.ReactNode;
   direction?: RevealDirection;
   distance?: number;
@@ -172,17 +164,13 @@ export function StaggerItem({
   const shouldReduceMotion = useReducedMotion();
 
   if (shouldReduceMotion) {
-    return (
-      <div className={className} {...rest}>
-        {children}
-      </div>
-    );
+    return <div className={className}>{children}</div>;
   }
 
   const itemVariants = getVariants(direction, distance, duration, 0);
 
   return (
-    <motion.div variants={itemVariants} className={className} {...(rest as any)}>
+    <motion.div variants={itemVariants} className={className} {...rest}>
       {children}
     </motion.div>
   );

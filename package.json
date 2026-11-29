@@ -34,6 +34,7 @@
     "react-hook-form": "^7.86.0",
     "recharts": "^3.10.1",
     "tailwind-merge": "^3.6.0",
+    "three": "^0.187.0",
     "ws": "^8.21.3"
   },
   "devDependencies": {
@@ -46,6 +47,7 @@
     "@types/papaparse": "^5.5.2",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/three": "^0.187.0",
     "@types/ws": "^8.18.1",
     "dotenv": "^17.4.2",
     "eslint": "^9.39.5",

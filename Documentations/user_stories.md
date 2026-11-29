@@ -60,6 +60,10 @@ A story is accepted as done when:
 │ Epic 12: Multi-Well Comparison & Stratigraphic Correlation Workstation       │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ Epic 13: Interactive Dashboard Onboarding & Workflow Guidance                │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Epic 14: Enterprise Gated Onboarding, Admin Governance & Pro Billing Audit   │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Epic 15: API RP 31 Wireline Shading & Interactive 3D WebGL Borehole Engine   │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -1063,6 +1067,151 @@ A story is accepted as done when:
 
 ---
 
+### 🔐 Epic 14: Enterprise Gated Onboarding, Admin Governance & Pro Billing Compliance
+
+#### US-GOV-01: Admin Client Invite Generator & Cryptographic Expiring Links
+- **As a** Systems & Security Administrator (PER-4),
+- **I want to** generate encrypted, expiring corporate invitation links (`ClientInvite`) directly from `/admin` for approved demo leads,
+- **So that** only verified oil & gas operating teams can onboard onto WellQC+ with pre-assigned Pro/Enterprise seat allocations.
+- **Priority:** Must Have
+- **Sprint / Owner:** Sprint 8 · SE1 / CE2
+- **Acceptance Criteria:**
+  ```gherkin
+  Scenario: Issuing and verifying a gated corporate registration link
+    Given an administrator on `/admin` viewing an approved enterprise lead
+    When the admin clicks "Invite Team", selects plan tier and seat count, and generates an invite
+    Then the backend persists a `ClientInvite` record with a unique cryptographic token and expiration timestamp
+    And when the invited user opens `/register?invite=<token>`, the corporate email is pre-filled and locked
+    And visitors attempting to open `/register` without a valid token are intercepted by the corporate access gate and directed to book a demo
+  ```
+
+#### US-GOV-02: Standalone Public Demo Portal vs Dedicated Workstation Sign-In
+- **As a** Prospective E&P Asset Manager (PER-3) or Licensed Petrophysicist (PER-1),
+- **I want** a public-facing enterprise landing page (`/`) for technical demo booking separated from the dedicated workstation sign-in portal (`/login`),
+- **So that** marketing evaluation and licensed subsurface operations remain cleanly decoupled.
+- **Priority:** Must Have
+- **Sprint / Owner:** Sprint 8 · SE2
+- **Acceptance Criteria:**
+  ```gherkin
+  Scenario: Navigating between standalone demo landing and dedicated login
+    Given an unauthenticated visitor on `/`
+    When they scroll through the animated landing sections and submit the "Book a Technical Demo" form
+    Then their inquiry is recorded in the admin leads ledger without exposing internal workstation routes
+    And licensed users navigate directly to `/login` to authenticate into the WellQC+ workstation
+  ```
+
+#### US-GOV-03: Admin Pro Purchases & Revenue Compliance Ledger
+- **As a** Systems & Security Administrator (PER-4),
+- **I want to** view total Pro subscription purchases, settled revenue totals, and transaction history inside `/admin`,
+- **So that** licensing compliance and financial audits can be verified in real time.
+- **Priority:** Must Have
+- **Sprint / Owner:** Sprint 8 · SE1 / CE2
+- **Acceptance Criteria:**
+  ```gherkin
+  Scenario: Auditing Pro purchases in Admin Console
+    Given completed Paystack `PaymentTransaction` records in the database
+    When an administrator opens the Billing & Purchases ledger in `/admin`
+    Then the dashboard displays accurate Pro purchase counts, settlement status, currency totals, and customer references
+  ```
+
+#### US-STD-03: Case-Preserving Mnemonic Aliases & Record-ID Deletion
+- **As a** Subsurface Data Engineer (PER-2),
+- **I want** custom mnemonic aliases to preserve both uppercase and lowercase casing and support reliable deletion by record ID,
+- **So that** vendor-specific case-sensitive mnemonics are mapped accurately and obsolete aliases can be cleanly removed.
+- **Priority:** Must Have
+- **Sprint / Owner:** Sprint 8 · DA1 / SE1
+- **Acceptance Criteria:**
+  ```gherkin
+  Scenario: Registering and deleting a mixed-case custom alias
+    Given a user on `/standardisation` adding a custom alias such as `GammaRay` -> `GR`
+    When the alias is submitted
+    Then the exact casing is preserved without forced uppercasing
+    And clicking Delete removes the alias cleanly from the database by its unique record ID
+  ```
+
+#### US-QCE-06: On-Demand Quality Scoring & Deterministic Curve Health Status
+- **As a** Lead Petrophysicist (PER-1),
+- **I want** the Quality Engine to display a quality score only after a real well asset is selected and ensure every curve's health badge matches its numeric score,
+- **So that** dummy placeholder scores and contradictory `POOR (100/100)` badges never mislead petrophysical audits.
+- **Priority:** Must Have
+- **Sprint / Owner:** Sprint 8 · SE1 / DA1
+- **Acceptance Criteria:**
+  ```gherkin
+  Scenario: Synchronized curve health status and score guard
+    Given a user on `/qa-engine` with no well selected
+    Then no dummy `75/100` score is shown and the panel prompts "Select a well to view quality score"
+    And when a well is loaded in Curve Health & Standardisation, each curve status strictly matches its score (>=90 EXCELLENT, >=75 GOOD, >=50 POOR, <50 CRITICAL)
+  ```
+
+---
+
+### 🌐 Epic 15: API RP 31 Wireline Shading & Interactive 3D WebGL Borehole Engine
+
+#### US-VIW-04: API RP 31 Petrophysical Color Fills, Lithology Hatch Patterns & Log Sub-Decades
+- **As a** Lead Petrophysicist (PER-1),
+- **I want** authentic petrophysical color fills (`GR` sand-to-shale ramp with USGS stipple/dash hatches, `RT` hydrocarbon shading, `RHOB`–`NPHI` gas crossover, `CALI` washout shading), true log sub-decade grids, `1:200`/`1:500`/`1:1000` vertical scales, and off-scale curve wrapping,
+- **So that** WellQC+ wireline displays match Tier-1 industry presentation standards (Techlog / IP / API RP 31).
+- **Priority:** Must Have
+- **Sprint / Owner:** Sprint 8 · SE1 / DA1
+- **Acceptance Criteria:**
+  ```gherkin
+  Scenario: Rendering API RP 31 color fills and crossover in Wireline Log Viewer
+    Given a well with GR, RT, RHOB, NPHI, and CALI curves open in the Wireline Log Viewer
+    When "Color Fills" is active
+    Then GR displays a clean-sand-to-shale gradient with USGS sandstone/shale hatch patterns
+    And RHOB displays an inverted dashed NPHI overlay with Canary Yellow gas crossover shading
+    And Resistivity renders true 4-decade logarithmic sub-gridlines
+    And clicking 1:200, 1:500, or 1:1000 switches the vertical wireline scale without scroll overlap
+  ```
+
+#### US-3D-01: Interactive 3D WebGL Borehole Cylinder, Caliper Washout Mesh & Petrel Log Ribbons
+- **As a** Lead Petrophysicist or Geoscientist (PER-1),
+- **I want** a 360° rotatable 3D WebGL borehole cylinder colored by any selected curve, dynamically shaped by Caliper (`CALI` vs `BS`), with radial `GR`/`RT` Petrel log ribbons and 3D depth axis labels,
+- **So that** I can visually inspect lithology transitions, hydrocarbon pay, and borehole washouts in 3D space.
+- **Priority:** Must Have
+- **Sprint / Owner:** Sprint 8 · SE1
+- **Acceptance Criteria:**
+  ```gherkin
+  Scenario: Exploring a well in 3D Borehole View
+    Given a user viewing a well in the Wireline Explorer
+    When they switch to the "3D Borehole" tab
+    Then a Three.js WebGL 3D borehole renders with 360° OrbitControls, 4 petrophysical palettes, radial GR/RT log ribbons, and optional Caliper washout geometry with Bit Size wireframe
+  ```
+
+#### US-3D-02: Live 3D Hover Inspection for Anomalies, Rock Facies & Fluid Content
+- **As a** Lead Petrophysicist (PER-1),
+- **I want to** hover directly over any part of the 3D borehole or any 3D anomaly halo ring to see the classified rock type (sand, shale, dense rock), fluid content (water vs. hydrocarbon pay), borehole state, and anomaly diagnostics,
+- **So that** I can interactively interrogate subsurface zones and flagged anomalies without leaving the 3D view.
+- **Priority:** Must Have
+- **Sprint / Owner:** Sprint 8 · SE1 / DA1
+- **Acceptance Criteria:**
+  ```gherkin
+  Scenario: Hovering over a 3D anomaly halo ring and reservoir sand interval
+    Given a well open in the 3D Borehole Viewer
+    When the user hovers over a red/amber 3D anomaly halo ring
+    Then the ring scales up and displays a floating diagnostic card with anomaly type, curve, and description
+    When the user hovers over the borehole wall
+    Then a floating petrophysical card displays exact depth, classified rock/facies, fluid content (brine vs hydrocarbon pay), borehole condition, and live curve values
+    And clicking locks the cyan Depth Horizon Slicer to that depth
+  ```
+
+#### US-3D-03: Depth Focus Window Clipping & Minimum Curvature 3D Trajectory
+- **As a** Petrophysicist or Drilling Engineer (PER-1),
+- **I want to** clip the 3D borehole to a specific reservoir pay interval and render deviated wellbores via the SPE Minimum Curvature method when `INCL`/`AZIM` curves exist,
+- **So that** target pay zones are inspected at full resolution with accurate TVD/MD spatial orientation.
+- **Priority:** Should Have
+- **Sprint / Owner:** Sprint 8 · SE1
+- **Acceptance Criteria:**
+  ```gherkin
+  Scenario: Clipping a pay zone and enabling 3D trajectory
+    Given a well loaded in the 3D Borehole Viewer
+    When the user adjusts the Top/Base Depth Focus Window sliders
+    Then the 3D mesh rebuilds strictly within that depth interval at full resolution
+    And when INCL/AZIM survey curves are present, toggling "True 3D Trajectory" bends the borehole along its Minimum Curvature path and reports TVD/MD
+  ```
+
+---
+
 ## 📊 4. Requirements Traceability Matrix (RTM)
 
 | Story ID | Epic Title | MoSCoW | Sprint Target | Lead Owner | Primary Code Modules |
@@ -1109,6 +1258,15 @@ A story is accepted as done when:
 | **US-NAV-01** | Post-Auth Direct Data Upload Routing | Must Have | Sprint 7 | SE2 | `middleware.ts`, `src/components/auth/auth-form.tsx` |
 | **US-ING-05** | Zero-Click Instant Database Auto-Persistence | Must Have | Sprint 7 | SE1 / SE2 | `src/app/upload/page.tsx`, `src/components/upload/` |
 | **US-RPT-03** | Dynamic Selected File Audit Certificate & Cleaned Export | Must Have | Sprint 7 | DA4 / SE2 | `src/app/reports/page.tsx`, `audit-certificate-modal.tsx` |
+| **US-GOV-01** | Admin Client Invite Generator & Expiring Links | Must Have | Sprint 8 | SE1 / CE2 | `backend/app/models/models.py`, `backend/app/api/admin.py`, `src/app/admin/page.tsx` |
+| **US-GOV-02** | Standalone Demo Portal vs Dedicated Workstation Login | Must Have | Sprint 8 | SE2 | `src/app/page.tsx`, `src/app/login/page.tsx`, `src/app/register/page.tsx` |
+| **US-GOV-03** | Admin Pro Purchases & Revenue Compliance Ledger | Must Have | Sprint 8 | SE1 / CE2 | `backend/app/api/admin.py`, `src/app/admin/page.tsx` |
+| **US-STD-03** | Case-Preserving Aliases & Record-ID Deletion | Must Have | Sprint 8 | DA1 / SE1 | `backend/app/api/standardisation.py`, `src/app/standardisation/page.tsx` |
+| **US-QCE-06** | On-Demand Quality Scoring & Deterministic Curve Health | Must Have | Sprint 8 | SE1 / DA1 | `src/app/qa-engine/page.tsx`, `backend/app/api/wells.py`, `curve-inventory-table.tsx` |
+| **US-VIW-04** | API RP 31 Color Fills, USGS Hatches & Log Sub-Decades | Must Have | Sprint 8 | SE1 / DA1 | `src/components/well-log/petrophysical-fills.ts`, `log-viewer.tsx` |
+| **US-3D-01** | Interactive 3D WebGL Borehole & Petrel Log Ribbons | Must Have | Sprint 8 | SE1 | `src/components/well-log/borehole-3d-viewer.tsx`, `borehole-3d-utils.ts` |
+| **US-3D-02** | Live 3D Hover Inspection (Anomalies, Facies & Fluid) | Must Have | Sprint 8 | SE1 / DA1 | `src/components/well-log/borehole-3d-viewer.tsx`, `borehole-3d-utils.ts` |
+| **US-3D-03** | Depth Focus Window Clipping & Minimum Curvature 3D Path | Should Have | Sprint 8 | SE1 | `src/components/well-log/borehole-3d-utils.ts`, `borehole-3d-viewer.tsx` |
 
 ---
 

@@ -10,8 +10,8 @@ from backend.app.core.database import get_db
 from backend.app.core.config import settings
 from backend.app.core.ssrf import enforce_safe_url
 from backend.app.core.dependencies import get_current_admin_user
-from backend.app.core.security import normalize_role
-from backend.app.core.tenancy import get_or_create_organization, hash_password
+from backend.app.core.security import normalize_role, hash_password
+from backend.app.core.tenancy import get_or_create_organization
 from backend.app.models.models import (
     User,
     ActivityLog,

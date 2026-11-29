@@ -902,11 +902,10 @@ export function Borehole3DViewer({
           <button
             type="button"
             onClick={() => setAutoRotate((r) => !r)}
-            className={`px-2.5 py-1 rounded-lg border flex items-center gap-1 font-bold transition-colors ${
-              autoRotate
-                ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
-                : "bg-wellqc-card border-wellqc-border text-slate-400 hover:text-white"
-            }`}
+            className={`px-2.5 py-1 rounded-lg border flex items-center gap-1 font-bold transition-colors ${autoRotate
+              ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+              : "bg-wellqc-card border-wellqc-border text-slate-400 hover:text-white"
+              }`}
             title="Toggle automatic 360° rotation"
           >
             {autoRotate ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
@@ -1034,11 +1033,10 @@ export function Borehole3DViewer({
                 const isCrit = anom.severity === "CRITICAL";
                 return (
                   <div
-                    className={`p-2 rounded-xl border space-y-1 ${
-                      isCrit
-                        ? "bg-rose-500/15 border-rose-500/40 text-rose-200"
-                        : "bg-amber-500/15 border-amber-500/40 text-amber-200"
-                    }`}
+                    className={`p-2 rounded-xl border space-y-1 ${isCrit
+                      ? "bg-rose-500/15 border-rose-500/40 text-rose-200"
+                      : "bg-amber-500/15 border-amber-500/40 text-amber-200"
+                      }`}
                   >
                     <div className="flex items-center justify-between gap-1 text-[10px] font-black uppercase">
                       <span className="flex items-center gap-1 truncate">
@@ -1159,11 +1157,10 @@ export function Borehole3DViewer({
                     key={pid}
                     type="button"
                     onClick={() => setPaletteOverride(pid)}
-                    className={`p-2 rounded-xl border text-left transition-all ${
-                      isSelected
-                        ? "bg-cyan-500/10 border-cyan-500/50 text-white"
-                        : "bg-wellqc-dark/60 border-wellqc-border text-slate-400 hover:text-white"
-                    }`}
+                    className={`p-2 rounded-xl border text-left transition-all ${isSelected
+                      ? "bg-cyan-500/10 border-cyan-500/50 text-white"
+                      : "bg-wellqc-dark/60 border-wellqc-border text-slate-400 hover:text-white"
+                      }`}
                   >
                     <div className="font-bold text-[10px] truncate mb-1">{p.label.split(" ")[0]}</div>
                     <div
@@ -1273,11 +1270,10 @@ export function Borehole3DViewer({
                       key={bs}
                       type="button"
                       onClick={() => setNominalBitSize(bs)}
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
-                        nominalBitSize === bs
-                          ? "bg-cyan-500/20 border-cyan-400 text-cyan-300"
-                          : "bg-wellqc-dark border-wellqc-border text-slate-400 hover:text-white"
-                      }`}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${nominalBitSize === bs
+                        ? "bg-cyan-500/20 border-cyan-400 text-cyan-300"
+                        : "bg-wellqc-dark border-wellqc-border text-slate-400 hover:text-white"
+                        }`}
                     >
                       {bs}&Prime;
                     </button>
@@ -1395,11 +1391,10 @@ export function Borehole3DViewer({
                       Caliper (BS {sliceTelemetry.bitSizeVal.toFixed(2)}&Prime;):
                     </span>
                     <span
-                      className={`font-bold ${
-                        (sliceTelemetry.washoutIn ?? 0) > 1.0
-                          ? "text-rose-400"
-                          : "text-emerald-400"
-                      }`}
+                      className={`font-bold ${(sliceTelemetry.washoutIn ?? 0) > 1.0
+                        ? "text-rose-400"
+                        : "text-emerald-400"
+                        }`}
                     >
                       {sliceTelemetry.caliVal.toFixed(2)} in
                       {sliceTelemetry.washoutIn !== null && sliceTelemetry.washoutIn > 0.5

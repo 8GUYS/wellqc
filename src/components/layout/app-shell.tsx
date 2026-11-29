@@ -22,6 +22,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     name: string;
     email: string;
     department: string;
+    organizationId?: string | null;
+    organizationName?: string | null;
+    orgRole?: string;
     role?: string;
     tier?: string;
     avatarUrl?: string;
@@ -68,6 +71,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           name: user.name,
           email: user.email,
           department: user.department || "Subsurface Analytics",
+          organizationId: user.organizationId || null,
+          organizationName: user.organizationName || null,
+          orgRole: user.orgRole || "MEMBER",
           role: user.role || "USER",
           tier: user.tier || "FREE",
           avatarUrl: resolvedAvatar,

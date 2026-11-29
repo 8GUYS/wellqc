@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AppShell } from "@/components/layout/app-shell";
+import { CompanyWorkspaceCard } from "@/components/workspace/company-workspace-card";
 import {
   User,
   Mail,
@@ -40,7 +41,7 @@ interface UserProfileData {
 export default function UserProfilePage() {
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
-  const [activeTab, setActiveTab] = useState<"profile" | "compliance" | "security">("profile");
+  const [activeTab, setActiveTab] = useState<"profile" | "workspace" | "compliance" | "security">("profile");
 
   const [profile, setProfile] = useState<UserProfileData | null>(null);
 
@@ -336,6 +337,17 @@ export default function UserProfilePage() {
           </button>
 
           <button
+            onClick={() => setActiveTab("workspace")}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 whitespace-nowrap shrink-0 ${activeTab === "workspace"
+                ? "bg-cyan-500/15 text-cyan-300 border border-cyan-500/40 shadow-sm"
+                : "text-slate-400 hover:text-white hover:bg-wellqc-card"
+              }`}
+          >
+            <Building2 className="w-4 h-4" />
+            <span>Company Workspace</span>
+          </button>
+
+          <button
             onClick={() => setActiveTab("compliance")}
             className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 ${activeTab === "compliance"
                 ? "bg-cyan-500/15 text-cyan-300 border border-cyan-500/40 shadow-sm"
@@ -378,6 +390,9 @@ export default function UserProfilePage() {
             </button>
           </div>
         )}
+
+        {/* Tab 1.5: Company Workspace (Organization Multi-Tenancy) */}
+        {activeTab === "workspace" && <CompanyWorkspaceCard />}
 
         {/* Tab 1: Profile Information */}
         {activeTab === "profile" && (

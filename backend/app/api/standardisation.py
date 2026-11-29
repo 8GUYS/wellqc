@@ -8,6 +8,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from backend.app.core.database import get_db
 from backend.app.core.dependencies import get_current_user_optional
+from backend.app.core.tenancy import alias_access_filter
 from backend.app.models.models import CustomAlias, User
 from backend.app.schemas.standardisation import (
     AliasCreateRequest,
@@ -23,17 +24,10 @@ from backend.app.services.standardiser import (
 router = APIRouter(prefix="/api/standardisation", tags=["standardisation"])
 
 def _get_user_aliases(db: Session, user: Optional[User]) -> List[CustomAliasEntry]:
-    user_id = user.id if user else "anonymous"
-    user_email = user.email if user else ""
-
-    # Strictly filter DB records by this user only — no cross-user leakage
-    conditions = [CustomAlias.userId == user_id]
-    if user_email:
-        conditions.append(CustomAlias.userEmail == user_email)
-
+    # Scoped strictly to this user + their Company Workspace (if any)
     db_records = (
         db.query(CustomAlias)
-        .filter(or_(*conditions))
+        .filter(alias_access_filter(user))
         .all()
     )
 
@@ -120,6 +114,7 @@ def create_alias(
         addedAt=now,
         userId=user_id,
         userEmail=user_email,
+        organizationId=getattr(current_user, "organizationId", None) if current_user else None,
     )
     db.add(new_entry)
     try:

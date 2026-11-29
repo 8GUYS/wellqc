@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ActivityListItem } from "@/lib/api-types";
 import { safeReadJson } from "@/lib/http-client";
-import { Bell, LogOut, Menu, User } from "lucide-react";
+import { Bell, Building2, LogOut, Menu, User } from "lucide-react";
 import { TourGuideButton } from "@/components/dashboard/dashboard-tour";
 import { WellQCIcon } from "@/components/ui/wellqc-logo";
 
@@ -15,6 +15,9 @@ interface HeaderProps {
     name: string;
     email: string;
     department: string;
+    organizationId?: string | null;
+    organizationName?: string | null;
+    orgRole?: string;
     role?: string;
     tier?: string;
     avatarUrl?: string;
@@ -86,8 +89,20 @@ export function Header({
         </Link>
       </div>
 
-      {/* Right section: System telemetry + Notifications + User context */}
+      {/* Right section: Workspace + System telemetry + Notifications + User context */}
       <div className="flex items-center space-x-2 md:space-x-3">
+        {/* Active Company Workspace Pill */}
+        {currentUser.organizationName && (
+          <Link
+            href="/profile"
+            className="hidden sm:inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 font-mono text-[10px] font-bold transition-colors max-w-[180px]"
+            title={`Company Workspace: ${currentUser.organizationName}`}
+          >
+            <Building2 className="w-3 h-3 shrink-0" />
+            <span className="truncate">{currentUser.organizationName}</span>
+          </Link>
+        )}
+
         {/* Tier Badge (Paid / Licensed Users Only) */}
         {(currentUser.tier || "FREE").toUpperCase() !== "FREE" && (
           <span className="flex items-center space-x-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono text-[9px] font-bold">

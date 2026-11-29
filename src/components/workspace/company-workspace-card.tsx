@@ -1,0 +1,417 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import {
+  Building2,
+  Users,
+  Database,
+  Layers,
+  UserPlus,
+  Copy,
+  Check,
+  ShieldCheck,
+  AlertCircle,
+  CheckCircle2,
+  RefreshCw,
+} from "lucide-react";
+
+interface OrgMember {
+  id: string;
+  name: string;
+  email: string;
+  department: string;
+  orgRole: string;
+  tier: string;
+  avatarUrl: string;
+  joinedAt: string;
+}
+
+interface OrgPendingInvite {
+  id: string;
+  email: string;
+  contactName: string;
+  planTier: string;
+  expiresAt: string;
+  inviteUrl: string;
+}
+
+interface OrgWorkspacePayload {
+  organization: {
+    id: string;
+    name: string;
+    slug: string;
+    planTier: string;
+    maxSeats: number;
+    createdAt: string;
+  } | null;
+  orgRole: string;
+  canInvite: boolean;
+  members: OrgMember[];
+  pendingInvites: OrgPendingInvite[];
+  stats: {
+    wellCount: number;
+    aliasCount: number;
+    seatsUsed: number;
+    maxSeats: number;
+  };
+}
+
+export function CompanyWorkspaceCard() {
+  const [data, setData] = useState<OrgWorkspacePayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [orgNameInput, setOrgNameInput] = useState("");
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteName, setInviteName] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [latestInviteUrl, setLatestInviteUrl] = useState<string | null>(null);
+
+  const loadWorkspace = async () => {
+    try {
+      const res = await fetch("/api/organization/me", { cache: "no-store" });
+      if (res.ok) {
+        const json = await res.json();
+        setData(json);
+      }
+    } catch {
+      // ignore transient network errors
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/organization/me", { cache: "no-store" });
+        if (active && res.ok) {
+          const json = await res.json();
+          setData(json);
+        }
+      } catch {
+        // ignore transient network errors
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleCopy = async (urlPath: string, id: string) => {
+    const full =
+      typeof window !== "undefined" && urlPath.startsWith("/")
+        ? `${window.location.origin}${urlPath}`
+        : urlPath;
+    try {
+      await navigator.clipboard.writeText(full);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 2000);
+    } catch {
+      // clipboard unavailable
+    }
+  };
+
+  const handleCreateWorkspace = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!orgNameInput.trim()) return;
+    setSubmitting(true);
+    setStatusMsg(null);
+    try {
+      const res = await fetch("/api/organization/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: orgNameInput.trim() }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.detail || "Failed to create company workspace.");
+      setStatusMsg({ type: "success", text: json.message || "Company Workspace created!" });
+      setOrgNameInput("");
+      window.dispatchEvent(new Event("wellqc_user_updated"));
+      await loadWorkspace();
+    } catch (err) {
+      setStatusMsg({
+        type: "error",
+        text: err instanceof Error ? err.message : "Could not create workspace.",
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleInviteTeammate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inviteEmail.trim()) return;
+    setSubmitting(true);
+    setStatusMsg(null);
+    setLatestInviteUrl(null);
+    try {
+      const res = await fetch("/api/organization/invite", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: inviteEmail.trim(),
+          contactName: inviteName.trim() || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.detail || "Failed to invite teammate.");
+      setStatusMsg({ type: "success", text: json.message || "Invitation link generated!" });
+      if (json.invite?.inviteUrl) {
+        setLatestInviteUrl(json.invite.inviteUrl);
+      }
+      setInviteEmail("");
+      setInviteName("");
+      await loadWorkspace();
+    } catch (err) {
+      setStatusMsg({
+        type: "error",
+        text: err instanceof Error ? err.message : "Could not send invitation.",
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="bg-wellqc-card border border-wellqc-border rounded-2xl p-8 flex items-center justify-center gap-2 text-xs font-mono text-slate-400">
+        <RefreshCw className="w-4 h-4 animate-spin text-cyan-400" />
+        <span>Loading Company Workspace...</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {statusMsg && (
+        <div
+          className={`p-3.5 rounded-xl border text-xs font-mono flex items-center justify-between gap-3 ${
+            statusMsg.type === "success"
+              ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+              : "bg-rose-500/10 border-rose-500/30 text-rose-300"
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {statusMsg.type === "success" ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+            )}
+            <span>{statusMsg.text}</span>
+          </div>
+          {latestInviteUrl && (
+            <button
+              type="button"
+              onClick={() => handleCopy(latestInviteUrl, "latest")}
+              className="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-200 font-bold text-[11px] flex items-center gap-1 shrink-0 cursor-pointer"
+            >
+              {copiedId === "latest" ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+              <span>{copiedId === "latest" ? "Copied Link" : "Copy Invite Link"}</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {!data?.organization ? (
+        <div className="bg-wellqc-card border border-wellqc-border rounded-2xl p-6 space-y-5 shadow-xl">
+          <div className="flex items-start gap-3">
+            <div className="p-2.5 rounded-xl bg-cyan-500/15 border border-cyan-500/30 text-cyan-400 shrink-0">
+              <Building2 className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-white">Create a Company Workspace</h2>
+              <p className="text-xs text-slate-400 mt-1 leading-relaxed max-w-xl">
+                Group engineers from the same petroleum operator into a shared multi-tenant workspace so teammates automatically share well assets, 3D borehole dossiers, QA audits, and custom API RP 66 alias dictionaries.
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleCreateWorkspace} className="flex flex-col sm:flex-row gap-3 max-w-xl">
+            <input
+              type="text"
+              required
+              minLength={2}
+              maxLength={150}
+              value={orgNameInput}
+              onChange={(e) => setOrgNameInput(e.target.value)}
+              placeholder="e.g. Seplat Energy, Shell Nigeria, Chevron Subsurface"
+              className="flex-1 bg-wellqc-panel border border-wellqc-border rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+            />
+            <button
+              type="submit"
+              disabled={submitting || !orgNameInput.trim()}
+              className="px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:bg-slate-700 text-slate-950 font-mono font-bold text-xs transition-all cursor-pointer shrink-0"
+            >
+              {submitting ? "Creating..." : "Create Workspace"}
+            </button>
+          </form>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Left: Workspace Overview & Teammates */}
+          <div className="lg:col-span-7 bg-wellqc-card border border-wellqc-border rounded-2xl p-5 sm:p-6 space-y-5 shadow-xl">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-wellqc-border pb-4">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-cyan-500/15 border border-cyan-500/30 text-cyan-400">
+                  <Building2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-base font-extrabold text-white">{data.organization.name}</h2>
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono text-[10px] font-bold uppercase">
+                      {data.organization.planTier}
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-mono text-slate-400 mt-0.5">
+                    Shared Multi-Tenant Operator Workspace • Your Role:{" "}
+                    <span className="text-cyan-300 font-bold">{data.orgRole}</span>
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* KPI Stats */}
+            <div className="grid grid-cols-3 gap-3 font-mono">
+              <div className="p-3 rounded-xl bg-wellqc-panel border border-wellqc-border">
+                <div className="flex items-center gap-1.5 text-[10px] text-slate-400 uppercase">
+                  <Users className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Seats</span>
+                </div>
+                <div className="text-lg font-black text-white mt-1">
+                  {data.stats.seatsUsed}
+                  <span className="text-xs text-slate-500 font-normal">/{data.stats.maxSeats}</span>
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-wellqc-panel border border-wellqc-border">
+                <div className="flex items-center gap-1.5 text-[10px] text-slate-400 uppercase">
+                  <Database className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Shared Wells</span>
+                </div>
+                <div className="text-lg font-black text-white mt-1">{data.stats.wellCount}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-wellqc-panel border border-wellqc-border">
+                <div className="flex items-center gap-1.5 text-[10px] text-slate-400 uppercase">
+                  <Layers className="w-3.5 h-3.5 text-purple-400" />
+                  <span>Shared Aliases</span>
+                </div>
+                <div className="text-lg font-black text-white mt-1">{data.stats.aliasCount}</div>
+              </div>
+            </div>
+
+            {/* Teammates List */}
+            <div className="space-y-2.5">
+              <div className="text-[11px] font-mono uppercase font-bold tracking-wider text-slate-400">
+                Workspace Members ({data.members.length})
+              </div>
+              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                {data.members.map((m) => (
+                  <div
+                    key={m.id}
+                    className="p-3 rounded-xl bg-wellqc-panel/80 border border-wellqc-border flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-white truncate">{m.name}</div>
+                      <div className="text-[11px] font-mono text-slate-400 truncate">{m.email}</div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-lg font-mono text-[10px] font-bold border shrink-0 ${
+                        m.orgRole === "ORG_ADMIN"
+                          ? "bg-cyan-500/15 border-cyan-500/35 text-cyan-300"
+                          : "bg-slate-800 border-slate-700 text-slate-300"
+                      }`}
+                    >
+                      {m.orgRole}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Right: Invite Teammates Panel */}
+          <div className="lg:col-span-5 bg-wellqc-card border border-wellqc-border rounded-2xl p-5 sm:p-6 space-y-5 shadow-xl">
+            <div className="flex items-center gap-2.5 border-b border-wellqc-border pb-3">
+              <UserPlus className="w-4 h-4 text-cyan-400" />
+              <h3 className="text-sm font-bold text-white">Invite Operator Teammate</h3>
+            </div>
+
+            {data.canInvite ? (
+              <form onSubmit={handleInviteTeammate} className="space-y-3">
+                <div>
+                  <label className="block text-[11px] font-mono text-slate-400 mb-1">
+                    Teammate Corporate Email *
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={inviteEmail}
+                    onChange={(e) => setInviteEmail(e.target.value)}
+                    placeholder="colleague@operator.com"
+                    className="w-full bg-wellqc-panel border border-wellqc-border rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-mono text-slate-400 mb-1">
+                    Full Name (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={inviteName}
+                    onChange={(e) => setInviteName(e.target.value)}
+                    placeholder="e.g. Amina Bello"
+                    className="w-full bg-wellqc-panel border border-wellqc-border rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={submitting || !inviteEmail.trim()}
+                  className="w-full py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-500 hover:from-cyan-400 hover:to-blue-400 disabled:from-slate-700 disabled:to-slate-700 text-slate-950 font-mono font-extrabold text-xs transition-all cursor-pointer shadow-md"
+                >
+                  {submitting ? "Generating Invite..." : "Generate Workspace Invite Link"}
+                </button>
+              </form>
+            ) : (
+              <div className="p-3.5 rounded-xl bg-wellqc-panel border border-wellqc-border text-xs font-mono text-slate-400 flex items-start gap-2.5">
+                <ShieldCheck className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
+                <span>
+                  You are a member of <strong className="text-white">{data.organization.name}</strong>. Contact your workspace administrator to invite additional teammates.
+                </span>
+              </div>
+            )}
+
+            {/* Pending Invites */}
+            {data.pendingInvites.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-wellqc-border">
+                <div className="text-[10px] font-mono uppercase font-bold text-slate-400">
+                  Pending Invitations ({data.pendingInvites.length})
+                </div>
+                <div className="space-y-2 max-h-48 overflow-y-auto">
+                  {data.pendingInvites.map((inv) => (
+                    <div
+                      key={inv.id}
+                      className="p-2.5 rounded-xl bg-wellqc-panel border border-wellqc-border flex items-center justify-between gap-2 text-xs font-mono"
+                    >
+                      <span className="text-slate-300 truncate">{inv.email}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(inv.inviteUrl, inv.id)}
+                        className="px-2 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-300 text-[10px] font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                      >
+                        {copiedId === inv.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        <span>{copiedId === inv.id ? "Copied" : "Copy Link"}</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

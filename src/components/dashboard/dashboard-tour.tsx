@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useCallback, useRef, useSyncExternalStore } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   Sparkles,
   ChevronRight,
@@ -21,6 +23,8 @@ import {
   RotateCcw,
   Check,
   ChevronDown,
+  Box,
+  AlertTriangle,
 } from "lucide-react";
 
 export interface TourStep {
@@ -41,15 +45,15 @@ export interface TourStep {
 const TOUR_STEPS: TourStep[] = [
   {
     id: "welcome",
-    title: "Welcome to WellQC Studio",
+    title: "Welcome to WellQC+",
     badge: "Getting Started",
     icon: <Sparkles className="w-5 h-5 text-cyan-400" />,
     description:
-      "WellQC Studio is an enterprise petrophysical quality assurance and compliance platform. Standardise vendor mnemonics, detect sensor anomalies, apply non-destructive repairs, and generate NUPRC-compliant digital certificates.",
+      "WellQC+ is an enterprise petrophysical quality assurance, 3D borehole visualisation, and regulatory compliance platform. Standardise vendor mnemonics, inspect 3D lithology & washouts, apply non-destructive repairs, and generate NUPRC-compliant digital certificates.",
     highlights: [
+      "Interactive 3D WebGL Borehole & Facies Engine",
       "API RP 66 Mnemonic Standardisation",
-      "Physics-based Anomaly & Sensor Fault Detection",
-      "Non-Destructive Spline & KNN Null Imputation",
+      "Live 3D Cleaning Preview & Spline/KNN Imputation",
       "Form WQC-08-A NUPRC Compliance Digital Certificates",
     ],
     tips: "Explore the interactive simulator below or use Left (←) and Right (→) arrow keys to navigate. On mobile, swipe left or right.",
@@ -85,7 +89,7 @@ const TOUR_STEPS: TourStep[] = [
       "Central Multi-Tenant PostgreSQL Asset Repository",
       "Instant Quality Grading (Excellent, Good, Poor, Critical)",
       "Comprehensive Well Dossiers with AI Summaries & Specs",
-      "Direct Shortcuts to Standardisation & QA Engine",
+      "Direct Shortcuts to 3D Borehole, Standardisation & QA Engine",
     ],
     actionLink: {
       href: "/wells",
@@ -96,62 +100,82 @@ const TOUR_STEPS: TourStep[] = [
   },
   {
     id: "wireline-viewer",
-    title: "3. Calibrated Wireline Log Viewer & Telemetry",
-    badge: "Module 3: Visualisation",
+    title: "3. Calibrated 2D Wireline Log Viewer",
+    badge: "Module 3: 2D Visualisation",
     icon: <Activity className="w-5 h-5 text-cyan-400" />,
     description:
-      "Inspect high-resolution multi-track wireline curves in calibrated Classic Paper Log view. Interactive depth crosshairs display instantaneous depth, curve readings, and engineering units in real time.",
+      "Inspect high-resolution multi-track wireline curves in a clean, calibrated Classic Paper Log view with standard 1:200, 1:500, and 1:1000 vertical scale presets. Interactive depth crosshairs display instantaneous curve readings and engineering units in real time.",
     highlights: [
-      "Calibrated Log Plot, Data Table & Split View Layouts",
-      "Interactive Depth Crosshairs with Instantaneous Readings",
-      "Selective Multi-Track Display with One-Click Curve Selection",
+      "Classic Paper Log, Data Table, Split & 3D Borehole Tabs",
+      "Standard 1:200, 1:500 & 1:1000 Vertical Depth Scales",
+      "Interactive Depth Crosshairs with Instantaneous Telemetry",
     ],
     tips: "Drag the interactive depth slider below to inspect instantaneous wireline telemetry.",
     preferredPlacement: "center",
   },
   {
+    id: "borehole-3d",
+    title: "4. Interactive 3D Borehole & Facies Explorer",
+    badge: "Module 4: 3D Subsurface",
+    icon: <Box className="w-5 h-5 text-cyan-400" />,
+    description:
+      "Switch to the 3D Borehole tab inside any well dossier to orbit a true-to-data WebGL wellbore cylinder. Inspect 3D Caliper washout geometry, SPE Minimum Curvature trajectories, radial GR/RT log ribbons, and click any depth horizon for instant rock facies, fluid content, and hydrostatic pressure readouts.",
+    highlights: [
+      "360° WebGL Orbit with 4 Petrophysical Colour Palettes",
+      "Caliper Washout Mesh & Auto-Detected Bit Size Reference",
+      "Depth Focus Window Clipping & Target Horizon Monitor",
+      "Live Click/Hover Facies, Fluid & Hydrostatic Pressure (psi)",
+    ],
+    actionLink: {
+      href: "/wells",
+      label: "Explore 3D Borehole View",
+    },
+    tips: "Try toggling the palette, caliper washout, and depth horizon slider in the 3D mini-simulator below.",
+    preferredPlacement: "center",
+  },
+  {
     id: "mnemonic-standardisation",
-    title: "4. Mnemonic Standardisation Engine",
-    badge: "Module 4: Normalisation",
+    title: "5. Mnemonic Standardisation Engine",
+    badge: "Module 5: Normalisation",
     icon: <Layers className="w-5 h-5 text-cyan-400" />,
     description:
-      "Harmonise disparate oilfield service vendor curve mnemonics (e.g., Schlumberger, Baker Hughes, Halliburton) to API RP 66 standard classes. Detect unrecognised aliases and map them with 1-click confidence into canonical petrophysical curves.",
+      "Harmonise disparate oilfield service vendor curve mnemonics (Schlumberger, Baker Hughes, Halliburton) to API RP 66 standard classes. Manage custom case-preserving organisation aliases and map unrecognised curves with 1-click confidence.",
     highlights: [
       "Automated Mapping to API RP 66 Industry Standard",
       "Vendor Alias Normalisation (e.g. GR_EDTC → GR, ILD → RES)",
-      "Bulk Normalisation for Harmonised Basin Analytics",
+      "Custom Case-Preserving Aliases & One-Click Governance",
     ],
     actionLink: {
       href: "/standardisation",
       label: "Open Standardisation Engine",
     },
-    tips: "Standardising curve names ensures your automated petrophysical scripts and ML models run reliably across all wells.",
+    tips: "Standardising curve names ensures your automated petrophysical scripts, 3D facies engine, and ML models run reliably across all wells.",
     preferredPlacement: "center",
   },
   {
     id: "qa-engine",
-    title: "5. Quality Engine & Non-Destructive Repair",
-    badge: "Module 5: Remediation",
+    title: "6. Quality Engine & Live 3D Cleaning Preview",
+    badge: "Module 6: Remediation",
     icon: <Wrench className="w-5 h-5 text-cyan-400" />,
     description:
-      "Remediate data quality faults through an interactive 4-step workflow: Review flagged anomalies, select recommended fixes via the toggleable Suggested Fixes menu (Despiking, Outlier Clipping, Spline/KNN Null Imputation), preview before/after curves, and save clean logs directly to your assets.",
+      "Remediate data quality faults side-by-side with a Live 3D Borehole Cleaning Preview. Click any glowing 3D anomaly halo to highlight and jump straight to its fix card in Section 2, apply Despiking, Outlier Clipping, or Spline/KNN Imputation, and compare Before vs. After directly in 3D.",
     highlights: [
-      "Step 1: Automated Physical Bounds & Spike Diagnostics",
-      "Step 2: Toggleable Suggested Fixes Dropdown Menu",
-      "Step 3: Interactive Before vs After Diff Preview",
-      "Step 4: 1-Click Save Cleaned Log & LAS/CSV Export",
+      "Live Side-by-Side 3D Borehole Cleaning Companion",
+      "Click 3D Anomaly Halos to Highlight Matching Fix Cards",
+      "Despiking, Outlier Clipping & Spline/KNN Imputation",
+      "Before/After 3D & 2D Diff Preview + 1-Click LAS/CSV Save",
     ],
     actionLink: {
       href: "/qa-engine",
       label: "Launch Quality Engine",
     },
-    tips: "Click 'Run Repair Simulation' below to see despiking and null gap reconstruction in real-time.",
+    tips: "Click 'Apply Despiking & Imputation' below to see both the telemetry score and 3D anomaly halos update in real time.",
     preferredPlacement: "center",
   },
   {
     id: "compliance-reports",
-    title: "6. NUPRC Compliance & Digital Certificates",
-    badge: "Module 6: Governance",
+    title: "7. NUPRC Compliance & Digital Certificates",
+    badge: "Module 7: Governance",
     icon: <ShieldCheck className="w-5 h-5 text-cyan-400" />,
     description:
       "Generate official Form WQC-08-A digital certificates conforming to Nigerian Upstream Petroleum Regulatory Commission (NUPRC) and Petroleum Industry Act (PIA 2021) guidelines. Every certificate incorporates cryptographic SHA-256 signatures for tamper-proof submission.",
@@ -169,40 +193,56 @@ const TOUR_STEPS: TourStep[] = [
   },
   {
     id: "billing-plans",
-    title: "7. Enterprise Licensing & Billing",
-    badge: "Module 7: Plans & Pricing",
+    title: "8. Enterprise Licensing & Team Invites",
+    badge: "Module 8: Plans & Pricing",
     icon: <CreditCard className="w-5 h-5 text-cyan-400" />,
     description:
-      "Transparent licensing tailored for independent geoscientists, consultancies, and operators. Review your active subscription tier (Free, Pro, Enterprise), unlock uncapped ML anomaly repairs, and audit historical Paystack transactions.",
+      "Transparent licensing tailored for independent geoscientists, consultancies, and upstream operators. Review your active subscription tier (Free, Pro, Enterprise), manage gated team seat invitations, unlock uncapped ML anomaly repairs, and audit historical Paystack transactions.",
     highlights: [
       "Instant Paystack Settlement in NGN (₦) and USD ($)",
-      "Uncapped Machine Learning Imputation & Interpretation-Ready Exports",
-      "Complete Billing History & Transaction Reference Audit Trail",
+      "Uncapped ML Imputation & Interpretation-Ready Exports",
+      "Gated Enterprise Team Invites & Multi-Tenant Seat Control",
     ],
     actionLink: {
       href: "/pricing",
       label: "View Billing & Plans",
     },
-    tips: "Toggle between Free Starter and WellQC Pro below to review plan capabilities.",
+    tips: "Toggle between Free Starter and WellQC+ Pro below to review plan capabilities.",
     preferredPlacement: "center",
   },
   {
     id: "completed",
-    title: "You're Ready to Use WellQC Studio!",
+    title: "You're Ready to Use WellQC+!",
     badge: "Tour Complete",
     icon: <CheckCircle2 className="w-5 h-5 text-emerald-400" />,
     description:
-      "You now know your way around WellQC Studio. You can relaunch this guide anytime by clicking the 'Tour Guide' button in the top navigation bar. Jump directly into any workspace below:",
+      "You now know your way around WellQC+. You can relaunch this context-aware guide anytime by clicking 'Tour Guide' in the top navigation bar—it will automatically open on the module matching your current page.",
     highlights: [
       "Data Ingestion Workstation: /upload",
-      "Well Assets Registry: /wells",
+      "Well Assets & 3D Borehole: /wells",
       "Mnemonic Normalisation: /standardisation",
-      "Quality Engine Remediation: /qa-engine",
+      "Quality Engine & Live 3D QA: /qa-engine",
       "Compliance Reports: /reports",
     ],
     preferredPlacement: "center",
   },
 ];
+
+function getContextStepIndex(pathname: string | null): number {
+  if (!pathname) return 0;
+  const routeMap: Array<[string, string]> = [
+    ["/upload", "data-management"],
+    ["/wells", "well-assets"],
+    ["/standardisation", "mnemonic-standardisation"],
+    ["/qa-engine", "qa-engine"],
+    ["/reports", "compliance-reports"],
+    ["/pricing", "billing-plans"],
+  ];
+  const matched = routeMap.find(([prefix]) => pathname.startsWith(prefix));
+  if (!matched) return 0;
+  const idx = TOUR_STEPS.findIndex((s) => s.id === matched[1]);
+  return idx >= 0 ? idx : 0;
+}
 
 const TOUR_STORAGE_KEY = "wellqc_studio_tour_completed_v3";
 
@@ -244,7 +284,9 @@ export interface DashboardTourProps {
 }
 
 export function DashboardTour({ isOpen, onClose }: DashboardTourProps) {
+  const pathname = usePathname();
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
+  const [direction, setDirection] = useState(1);
   const cardRef = useRef<HTMLDivElement>(null);
 
   // Touch gesture state for mobile swiping
@@ -255,16 +297,27 @@ export function DashboardTour({ isOpen, onClose }: DashboardTourProps) {
   const isFirstStep = currentStepIndex === 0;
   const isLastStep = currentStepIndex === TOUR_STEPS.length - 1;
 
-  // Reset to first step whenever reopened
+  const goToStep = useCallback((nextIndex: number) => {
+    setCurrentStepIndex((prev) => {
+      setDirection(nextIndex >= prev ? 1 : -1);
+      return nextIndex;
+    });
+  }, []);
+
+  // Context-aware start whenever reopened based on current route
   useEffect(() => {
     let ignore = false;
     if (isOpen) {
+      const targetIndex = getContextStepIndex(pathname);
       Promise.resolve().then(() => {
-        if (!ignore) setCurrentStepIndex(0);
+        if (!ignore) {
+          setDirection(1);
+          setCurrentStepIndex(targetIndex);
+        }
       });
     }
     return () => { ignore = true; };
-  }, [isOpen]);
+  }, [isOpen, pathname]);
 
   const handleComplete = useCallback(() => {
     try {
@@ -286,12 +339,14 @@ export function DashboardTour({ isOpen, onClose }: DashboardTourProps) {
     if (isLastStep) {
       handleComplete();
     } else {
+      setDirection(1);
       setCurrentStepIndex((prev) => prev + 1);
     }
   }, [isLastStep, handleComplete]);
 
   const handlePrev = useCallback(() => {
     if (!isFirstStep) {
+      setDirection(-1);
       setCurrentStepIndex((prev) => prev - 1);
     }
   }, [isFirstStep]);
@@ -329,6 +384,7 @@ export function DashboardTour({ isOpen, onClose }: DashboardTourProps) {
       } else if (e.key === "ArrowRight") {
         if (!isLastStep) {
           e.preventDefault();
+          setDirection(1);
           setCurrentStepIndex((prev) => prev + 1);
         } else {
           e.preventDefault();
@@ -337,6 +393,7 @@ export function DashboardTour({ isOpen, onClose }: DashboardTourProps) {
       } else if (e.key === "ArrowLeft") {
         if (!isFirstStep) {
           e.preventDefault();
+          setDirection(-1);
           setCurrentStepIndex((prev) => prev - 1);
         }
       }
@@ -367,7 +424,7 @@ export function DashboardTour({ isOpen, onClose }: DashboardTourProps) {
         ref={cardRef}
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
-        className="relative w-full max-w-xl max-h-[92vh] sm:max-h-[88vh] bg-slate-900 border border-cyan-500/40 rounded-3xl shadow-2xl z-[60] overflow-hidden text-slate-100 backdrop-blur-xl animate-in fade-in zoom-in-95 duration-200 my-auto flex flex-col"
+        className="dark-surface relative w-full max-w-xl max-h-[92vh] sm:max-h-[88vh] bg-slate-900 border border-cyan-500/40 rounded-3xl shadow-2xl z-[60] overflow-hidden text-slate-100 backdrop-blur-xl animate-in fade-in zoom-in-95 duration-200 my-auto flex flex-col"
       >
         {/* Animated Linear Progress Bar */}
         <div className="h-1.5 w-full bg-slate-800/80 overflow-hidden shrink-0">
@@ -386,7 +443,7 @@ export function DashboardTour({ isOpen, onClose }: DashboardTourProps) {
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <span className="text-[10px] font-mono uppercase font-bold tracking-wider text-cyan-400 truncate">
-                  {currentStep.badge || "WellQC Studio"}
+                  {currentStep.badge || "WellQC+"}
                 </span>
                 <span className="hidden sm:inline-block text-[9px] px-1.5 py-0.2 rounded bg-cyan-950/60 text-cyan-300 border border-cyan-500/30 font-mono">
                   {progressPercentage}%
@@ -396,7 +453,7 @@ export function DashboardTour({ isOpen, onClose }: DashboardTourProps) {
               <div className="relative inline-flex items-center mt-0.5">
                 <select
                   value={currentStepIndex}
-                  onChange={(e) => setCurrentStepIndex(Number(e.target.value))}
+                  onChange={(e) => goToStep(Number(e.target.value))}
                   className="bg-transparent text-xs font-mono text-slate-300 font-bold pr-5 cursor-pointer appearance-none focus:outline-none hover:text-white"
                   title="Jump to step"
                 >
@@ -421,69 +478,80 @@ export function DashboardTour({ isOpen, onClose }: DashboardTourProps) {
           </button>
         </div>
 
-        {/* Content Body (Scrollable with Momentum Touch) */}
-        <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1 overscroll-contain">
-          <div>
-            <h3 className="text-base sm:text-lg font-extrabold text-white tracking-tight leading-snug">
-              {currentStep.title}
-            </h3>
-            <p className="text-xs text-slate-300 leading-relaxed mt-1.5">
-              {currentStep.description}
-            </p>
-          </div>
-
-          {/* DYNAMIC INTERACTIVE SIMULATOR PER STEP */}
-          <InteractiveTourSimulator
-            stepId={currentStep.id}
-            onCompleteAction={handleComplete}
-          />
-
-          {/* Key Feature Highlights */}
-          {currentStep.highlights && currentStep.highlights.length > 0 && (
-            <div className="space-y-1.5 bg-slate-950/60 p-3 rounded-2xl border border-slate-800">
-              <span className="text-[10px] font-mono uppercase font-bold tracking-wider text-slate-400 block mb-1">
-                Key Capabilities:
-              </span>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                {currentStep.highlights.map((highlight, idx) => (
-                  <div
-                    key={idx}
-                    className="flex items-center space-x-2 text-[11px] font-mono text-slate-300"
-                  >
-                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shrink-0" />
-                    <span className="truncate">{highlight}</span>
-                  </div>
-                ))}
+        {/* Content Body (Scrollable with Momentum Touch & Directional Framer Transitions) */}
+        <div className="p-4 sm:p-5 overflow-y-auto overflow-x-hidden flex-1 overscroll-contain">
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={currentStep.id}
+              initial={{ opacity: 0, x: direction * 20 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: direction * -20 }}
+              transition={{ duration: 0.18, ease: "easeOut" }}
+              className="space-y-4"
+            >
+              <div>
+                <h3 className="text-base sm:text-lg font-extrabold text-white tracking-tight leading-snug">
+                  {currentStep.title}
+                </h3>
+                <p className="text-xs text-slate-300 leading-relaxed mt-1.5">
+                  {currentStep.description}
+                </p>
               </div>
-            </div>
-          )}
 
-          {/* Direct Workspace Action Link */}
-          {currentStep.actionLink && (
-            <div className="pt-0.5">
-              <Link
-                href={currentStep.actionLink.href}
-                onClick={handleComplete}
-                className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 font-mono text-xs font-bold transition-all group"
-              >
-                <span>{currentStep.actionLink.label}</span>
-                <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-              </Link>
-            </div>
-          )}
+              {/* DYNAMIC INTERACTIVE SIMULATOR PER STEP */}
+              <InteractiveTourSimulator
+                stepId={currentStep.id}
+                onCompleteAction={handleComplete}
+              />
 
-          {/* Helpful Tips */}
-          {currentStep.tips && (
-            <div className="p-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/20 text-[11px] text-cyan-300 font-mono flex items-start space-x-2">
-              <span className="font-bold shrink-0">💡 Tip:</span>
-              <span className="leading-snug">{currentStep.tips}</span>
-            </div>
-          )}
+              {/* Key Feature Highlights */}
+              {currentStep.highlights && currentStep.highlights.length > 0 && (
+                <div className="space-y-1.5 bg-slate-950/60 p-3 rounded-2xl border border-slate-800">
+                  <span className="text-[10px] font-mono uppercase font-bold tracking-wider text-slate-400 block mb-1">
+                    Key Capabilities:
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {currentStep.highlights.map((highlight, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center space-x-2 text-[11px] font-mono text-slate-300"
+                      >
+                        <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shrink-0" />
+                        <span className="truncate">{highlight}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
-          {/* Swipe indicator hint for touch screens */}
-          <div className="sm:hidden text-center text-[10px] text-slate-500 font-mono pt-1">
-            ⇄ Swipe left or right to switch modules
-          </div>
+              {/* Direct Workspace Action Link */}
+              {currentStep.actionLink && (
+                <div className="pt-0.5">
+                  <Link
+                    href={currentStep.actionLink.href}
+                    onClick={handleComplete}
+                    className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 font-mono text-xs font-bold transition-all group"
+                  >
+                    <span>{currentStep.actionLink.label}</span>
+                    <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                  </Link>
+                </div>
+              )}
+
+              {/* Helpful Tips */}
+              {currentStep.tips && (
+                <div className="p-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/20 text-[11px] text-cyan-300 font-mono flex items-start space-x-2">
+                  <span className="font-bold shrink-0">💡 Tip:</span>
+                  <span className="leading-snug">{currentStep.tips}</span>
+                </div>
+              )}
+
+              {/* Swipe indicator hint for touch screens */}
+              <div className="sm:hidden text-center text-[10px] text-slate-500 font-mono pt-1">
+                ⇄ Swipe left or right to switch modules
+              </div>
+            </motion.div>
+          </AnimatePresence>
         </div>
 
         {/* Navigation Controls Footer (Sticky) */}
@@ -511,7 +579,7 @@ export function DashboardTour({ isOpen, onClose }: DashboardTourProps) {
               {TOUR_STEPS.map((step, idx) => (
                 <button
                   key={step.id}
-                  onClick={() => setCurrentStepIndex(idx)}
+                  onClick={() => goToStep(idx)}
                   className={`h-2 rounded-full transition-all ${idx === currentStepIndex
                     ? "w-5 bg-cyan-400"
                     : idx < currentStepIndex
@@ -574,6 +642,8 @@ function InteractiveTourSimulator({
       return <WellAssetsSimulator />;
     case "wireline-viewer":
       return <WirelineViewerSimulator />;
+    case "borehole-3d":
+      return <Borehole3DTourSimulator />;
     case "mnemonic-standardisation":
       return <StandardisationSimulator />;
     case "qa-engine":
@@ -908,6 +978,155 @@ function WirelineViewerSimulator() {
   );
 }
 
+/** 4.5 Interactive 3D Borehole & Facies Mini-Simulator */
+function Borehole3DTourSimulator() {
+  const [palette, setPalette] = useState<"lithology" | "hydrocarbon">("lithology");
+  const [showWashout, setShowWashout] = useState(true);
+  const [depth, setDepth] = useState(2520);
+
+  const isAnomalyZone = depth >= 2510 && depth <= 2530;
+  const isReservoir = depth >= 2475 && depth < 2510;
+  const isShale = depth > 2530;
+
+  const facies = isAnomalyZone
+    ? "Enlarged Washout Zone (Shaly Sand)"
+    : isReservoir
+      ? "Clean Sandstone Reservoir"
+      : isShale
+        ? "Marine Shale Seal"
+        : "Silty Sand Transition";
+
+  const fluid = isReservoir
+    ? "Hydrocarbon Bearing (RT: 48.2 Ω·m)"
+    : isAnomalyZone
+      ? "Invaded Filtrate / Bad Hole"
+      : "Bound Water / Impermeable";
+
+  const pressurePsi = Math.round(depth * 0.465);
+  const horizonPct = ((depth - 2450) / 150) * 100;
+
+  const cylinderGradient =
+    palette === "lithology"
+      ? "linear-gradient(180deg, #94a3b8 0%, #eab308 22%, #f59e0b 40%, #ef4444 48%, #64748b 65%, #475569 100%)"
+      : "linear-gradient(180deg, #0ea5e9 0%, #ef4444 25%, #f97316 40%, #eab308 52%, #0284c7 70%, #1e3a8a 100%)";
+
+  return (
+    <div className="bg-slate-950/70 p-3 sm:p-3.5 rounded-2xl border border-cyan-500/30 space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono font-bold uppercase">
+        <span className="text-cyan-400">Live 3D Borehole Simulator:</span>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setPalette("lithology")}
+            className={`px-2 py-0.5 rounded text-[10px] font-bold transition-colors cursor-pointer ${
+              palette === "lithology"
+                ? "bg-amber-500/25 text-amber-300 border border-amber-400/50"
+                : "bg-slate-900 text-slate-400 border border-slate-800"
+            }`}
+          >
+            Lithology (GR)
+          </button>
+          <button
+            type="button"
+            onClick={() => setPalette("hydrocarbon")}
+            className={`px-2 py-0.5 rounded text-[10px] font-bold transition-colors cursor-pointer ${
+              palette === "hydrocarbon"
+                ? "bg-cyan-500/25 text-cyan-300 border border-cyan-400/50"
+                : "bg-slate-900 text-slate-400 border border-slate-800"
+            }`}
+          >
+            Hydrocarbon (RT)
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowWashout((v) => !v)}
+            className={`px-2 py-0.5 rounded text-[10px] font-bold transition-colors cursor-pointer ${
+              showWashout
+                ? "bg-rose-500/20 text-rose-300 border border-rose-400/40"
+                : "bg-slate-900 text-slate-400 border border-slate-800"
+            }`}
+          >
+            Washout: {showWashout ? "ON" : "OFF"}
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-12 gap-3 items-center">
+        {/* Stylized 3D Wellbore Cylinder Cross-Section */}
+        <div className="col-span-4 relative h-32 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-center overflow-hidden">
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(6,182,212,0.12),transparent_70%)]" />
+
+          {/* Main 3D Cylinder */}
+          <div
+            className="relative w-10 h-24 rounded-full shadow-[inset_-6px_0_12px_rgba(0,0,0,0.65),inset_4px_0_8px_rgba(255,255,255,0.2)] transition-all duration-300"
+            style={{ background: cylinderGradient }}
+          >
+            {/* Caliper Washout Bulge + Anomaly Halo at 2510-2530 ft */}
+            {showWashout && (
+              <div className="absolute top-[42%] -left-2.5 -right-2.5 h-5 rounded-full bg-rose-500/35 border border-rose-400/80 shadow-[0_0_12px_rgba(244,63,94,0.65)] animate-pulse" />
+            )}
+          </div>
+
+          {/* Sliding Target Depth Horizon Plane */}
+          <div
+            className="absolute left-2 right-2 h-0.5 bg-cyan-300 shadow-[0_0_8px_rgba(34,211,238,0.9)] transition-all duration-100 pointer-events-none"
+            style={{ top: `${14 + horizonPct * 0.72}%` }}
+          />
+          <span className="absolute bottom-1 right-1.5 text-[9px] font-mono text-slate-400">
+            BS: 8.5&quot;
+          </span>
+        </div>
+
+        {/* Live Facies, Fluid & Hydrostatic Telemetry */}
+        <div className="col-span-8 space-y-1.5 font-mono text-[11px]">
+          <div className="flex items-center justify-between text-slate-300">
+            <span className="text-slate-400">Horizon Depth:</span>
+            <span className="text-cyan-300 font-bold">{depth.toFixed(0)} ft</span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-slate-400 shrink-0">Rock / Facies:</span>
+            <span className="text-white font-bold truncate">{facies}</span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-slate-400 shrink-0">Fluid Content:</span>
+            <span className="text-emerald-300 font-bold truncate">{fluid}</span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-slate-400">Est. Hydrostatic:</span>
+            <span className="text-sky-300 font-bold">{pressurePsi.toLocaleString()} psi</span>
+          </div>
+
+          {isAnomalyZone && (
+            <div className="mt-1 px-2 py-1 rounded-lg bg-rose-500/15 border border-rose-400/40 text-[10px] text-rose-300 flex items-center gap-1.5">
+              <AlertTriangle className="w-3 h-3 text-rose-400 shrink-0" />
+              <span className="truncate">3D Anomaly Halo: Caliper Washout (+2.8&quot;)</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Depth Horizon Slider */}
+      <div className="space-y-1">
+        <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
+          <span>2,450 ft</span>
+          <span className="text-cyan-300 font-bold">Drag Target Depth Horizon</span>
+          <span>2,600 ft</span>
+        </div>
+        <input
+          type="range"
+          min={2450}
+          max={2600}
+          step={5}
+          value={depth}
+          onChange={(e) => setDepth(Number(e.target.value))}
+          className="w-full accent-cyan-400 cursor-pointer h-1.5 bg-slate-800 rounded-lg"
+          aria-label="Simulated 3D Borehole Target Depth"
+        />
+      </div>
+    </div>
+  );
+}
+
 /** 5. Standardisation Simulator */
 function StandardisationSimulator() {
   const [standardised, setStandardised] = useState(false);
@@ -981,6 +1200,12 @@ function QARepairSimulator() {
           <span className="text-slate-400">Null Gap (7,530 - 7,545 FT):</span>
           <span className={repaired ? "text-emerald-400 font-bold" : "text-red-400 font-bold"}>
             {repaired ? "Reconstructed (Spline)" : "15 FT Missing Telemetry"}
+          </span>
+        </div>
+        <div className="flex items-center justify-between border-t border-slate-800/80 pt-1.5">
+          <span className="text-slate-400">Live 3D Borehole Preview:</span>
+          <span className={repaired ? "text-cyan-300 font-bold" : "text-amber-300 font-bold"}>
+            {repaired ? "0 Halos · Clean 3D Mesh" : "2 Glowing 3D Halos (Click to Sync)"}
           </span>
         </div>
       </div>
@@ -1077,13 +1302,14 @@ function PricingTierSimulator() {
 
       <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-mono space-y-1.5">
         <div className="flex items-center justify-between font-bold text-white">
-          <span>{isPro ? "WellQC Pro Subscription" : "Free Starter Tier"}</span>
+          <span>{isPro ? "WellQC+ Pro Subscription" : "Free Starter Tier"}</span>
           <span className="text-cyan-300 font-mono">{isPro ? "₦75,000 / $49/mo" : "₦0 / Free"}</span>
         </div>
         <div className="space-y-1 text-[11px] text-slate-300">
           <div>• Quality Checks: <span className="text-cyan-300 font-bold">{isPro ? "Unlimited" : "3 Free Checks"}</span></div>
           <div>• Anomaly Repair & Imputation: <span className="text-cyan-300 font-bold">{isPro ? "Full Spline / KNN ML" : "Read-Only"}</span></div>
           <div>• Cleaned LAS & PDF Exports: <span className="text-cyan-300 font-bold">{isPro ? "Uncapped Direct" : "Gated"}</span></div>
+          <div>• Enterprise Team Invites: <span className="text-cyan-300 font-bold">{isPro ? "Multi-Seat Org Access" : "Single Seat"}</span></div>
         </div>
       </div>
     </div>
@@ -1144,17 +1370,17 @@ export function OnboardingWelcomeBanner({ onStartTour }: { onStartTour: () => vo
   if (isCompleted || isLocallyDismissed) return null;
 
   return (
-    <div className="bg-gradient-to-r from-cyan-950/80 via-slate-900/90 to-blue-950/80 border border-cyan-500/30 rounded-2xl p-3 sm:p-3.5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs font-mono shadow-lg backdrop-blur-md animate-in fade-in slide-in-from-top-2 duration-300">
+    <div className="dark-surface bg-gradient-to-r from-cyan-950/80 via-slate-900/90 to-blue-950/80 border border-cyan-500/30 rounded-2xl p-3 sm:p-3.5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs font-mono shadow-lg backdrop-blur-md animate-in fade-in slide-in-from-top-2 duration-300">
       <div className="flex items-center space-x-3 w-full sm:w-auto">
         <div className="w-8 h-8 rounded-full bg-cyan-500/20 text-cyan-400 flex items-center justify-center shrink-0 border border-cyan-500/30">
           <Sparkles className="w-4 h-4 animate-pulse" />
         </div>
         <div className="min-w-0">
           <span className="font-bold text-white text-xs block font-sans">
-            Welcome to WellQC Studio!
+            Welcome to WellQC+!
           </span>
           <span className="text-slate-300 text-[11px] leading-tight block sm:inline">
-            Take a 1-minute interactive guided tour of LAS ingestion, well assets, wireline telemetry, standardisation, QA repair, and NUPRC compliance.
+            Take a 1-minute interactive guided tour of LAS ingestion, 3D borehole inspection, standardisation, live 3D QA repair, and NUPRC compliance.
           </span>
         </div>
       </div>
@@ -1189,7 +1415,7 @@ export function TourGuideButton({ onClick }: { onClick: () => void }) {
       type="button"
       onClick={onClick}
       className="flex items-center space-x-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-all shadow-sm font-mono text-[11px] font-bold active:scale-95 group cursor-pointer shrink-0"
-      title="Launch Interactive WellQC Studio Tour"
+      title="Launch Interactive WellQC+ Tour"
     >
       <Compass className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 group-hover:rotate-45 transition-transform" />
       <span className="hidden sm:inline">Tour Guide</span>

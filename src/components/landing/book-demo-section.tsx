@@ -62,7 +62,7 @@ export function BookDemoSection() {
   };
 
   return (
-    <section id="book-demo" className="py-24 relative border-b border-wellqc-border bg-slate-950/60 overflow-hidden">
+    <section id="book-demo" className="dark-surface py-24 relative border-b border-wellqc-border bg-slate-950 overflow-hidden">
       {/* Ambient background glow */}
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[700px] h-[450px] bg-gradient-to-tr from-cyan-500/10 via-emerald-500/10 to-blue-600/10 rounded-full blur-[160px] pointer-events-none" />
 

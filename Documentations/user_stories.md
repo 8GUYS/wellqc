@@ -1265,8 +1265,14 @@ A story is accepted as done when:
 | **US-QCE-06** | On-Demand Quality Scoring & Deterministic Curve Health | Must Have | Sprint 8 | SE1 / DA1 | `src/app/qa-engine/page.tsx`, `backend/app/api/wells.py`, `curve-inventory-table.tsx` |
 | **US-VIW-04** | API RP 31 Color Fills, USGS Hatches & Log Sub-Decades | Must Have | Sprint 8 | SE1 / DA1 | `src/components/well-log/petrophysical-fills.ts`, `log-viewer.tsx` |
 | **US-3D-01** | Interactive 3D WebGL Borehole & Petrel Log Ribbons | Must Have | Sprint 8 | SE1 | `src/components/well-log/borehole-3d-viewer.tsx`, `borehole-3d-utils.ts` |
-| **US-3D-02** | Live 3D Hover Inspection (Anomalies, Facies & Fluid) | Must Have | Sprint 8 | SE1 / DA1 | `src/components/well-log/borehole-3d-viewer.tsx`, `borehole-3d-utils.ts` |
+| **US-3D-02** | Live 3D Hover Inspection (Docked Side Frame: Anomalies, Facies & Fluid) | Must Have | Sprint 8 | SE1 / DA1 | `src/components/well-log/borehole-3d-viewer.tsx`, `borehole-3d-utils.ts` |
 | **US-3D-03** | Depth Focus Window Clipping & Minimum Curvature 3D Path | Should Have | Sprint 8 | SE1 | `src/components/well-log/borehole-3d-utils.ts`, `borehole-3d-viewer.tsx` |
+| **US-3D-04** | Live 3D QA Companion with Gliding Sticky Scroll & Anomaly-to-Table Sync | Must Have | Sprint 9 | SE1 / SE2 | `src/app/qa-engine/page.tsx`, `src/components/layout/app-shell.tsx` |
+| **US-3D-05** | 3D Vertical Depth Scrollbar, Orbit/Drag-Pan Mode, Macro Zoom & Anomaly Stepper | Must Have | Sprint 9 | SE1 | `src/components/well-log/borehole-3d-viewer.tsx` |
+| **US-ORG-01** | Company Workspaces (Organization Multi-Tenancy) for Shared Wells & Aliases | Must Have | Sprint 9 | SE1 / CE2 | `backend/app/core/tenancy.py`, `backend/app/models/models.py`, `wells.py`, `standardisation.py` |
+| **US-ORG-02** | Org Admin Teammate Invites, Seat Cap Enforcement & Workspace Profile Tab | Must Have | Sprint 9 | SE1 / SE2 | `backend/app/api/organization.py`, `company-workspace-card.tsx`, `profile/page.tsx` |
+| **US-MOB-02** | One-Handed Mobile Bottom Nav Bar & Touch-Safe 2D/3D Viewer Controls | Must Have | Sprint 9 | SE2 | `app-shell.tsx`, `sidebar.tsx`, `header.tsx`, `log-viewer.tsx`, `borehole-3d-viewer.tsx` |
+| **US-DSB-02** | Context-Aware WellQC+ Tour Guide with Interactive 3D Borehole Simulator | Should Have | Sprint 9 | SE2 | `src/components/dashboard/dashboard-tour.tsx` |
 
 ---
 

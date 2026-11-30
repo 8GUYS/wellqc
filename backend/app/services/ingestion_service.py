@@ -75,8 +75,19 @@ def commit_las_file_transaction(
         fld.basin = basin
         fld.country = country
 
-    # Upsert Well scoped to current user
-    well = db.query(Well).filter(Well.apiNo == api_no, Well.ownerId == user.id).first()
+    # Upsert Well scoped to current user or their Company Workspace
+    user_org_id = getattr(user, "organizationId", None)
+    if user_org_id:
+        well = (
+            db.query(Well)
+            .filter(
+                Well.apiNo == api_no,
+                (Well.organizationId == user_org_id) | (Well.ownerId == user.id),
+            )
+            .first()
+        )
+    else:
+        well = db.query(Well).filter(Well.apiNo == api_no, Well.ownerId == user.id).first()
     now = datetime.now(timezone.utc)
 
     if well:
@@ -92,7 +103,9 @@ def commit_las_file_transaction(
         well.qualityScore = qa.overallScore
         well.qualityGrade = qa.qualityGrade
         well.status = "ACTIVE"
-        well.ownerId = user.id
+        well.ownerId = well.ownerId or user.id
+        if user_org_id and not well.organizationId:
+            well.organizationId = user_org_id
         well.updatedAt = now
     else:
         well = Well(
@@ -110,6 +123,7 @@ def commit_las_file_transaction(
             qualityGrade=qa.qualityGrade,
             status="ACTIVE",
             ownerId=user.id,
+            organizationId=user_org_id,
         )
         db.add(well)
         db.flush()

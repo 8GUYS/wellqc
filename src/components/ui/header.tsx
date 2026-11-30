@@ -4,8 +4,9 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ActivityListItem } from "@/lib/api-types";
 import { safeReadJson } from "@/lib/http-client";
-import { Bell, LogOut, Menu, User } from "lucide-react";
+import { Bell, Building2, LogOut, Menu, User } from "lucide-react";
 import { TourGuideButton } from "@/components/dashboard/dashboard-tour";
+import { WellQCIcon } from "@/components/ui/wellqc-logo";
 
 interface HeaderProps {
   currentRole?: string;
@@ -14,6 +15,9 @@ interface HeaderProps {
     name: string;
     email: string;
     department: string;
+    organizationId?: string | null;
+    organizationName?: string | null;
+    orgRole?: string;
     role?: string;
     tier?: string;
     avatarUrl?: string;
@@ -60,20 +64,45 @@ export function Header({
   const avatarSrc = currentUser.avatarUrl || "";
 
   return (
-    <header className="h-12 bg-wellqc-panel border-b border-wellqc-border px-3 md:px-4 flex items-center justify-between sticky top-0 z-20 select-none">
-      {/* Left section: Mobile menu toggle */}
-      <div className="flex items-center space-x-2.5">
+    <header className="h-14 md:h-12 bg-wellqc-panel border-b border-wellqc-border px-3 md:px-4 flex items-center justify-between sticky top-0 z-20 select-none">
+      {/* Left section: Mobile menu toggle + compact mobile brand */}
+      <div className="flex items-center space-x-2.5 min-w-0">
         <button
           onClick={onToggleMobileNav}
-          className="md:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-700 focus:outline-none"
+          className="md:hidden min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-700/80 focus:outline-none active:scale-95 transition-all"
           aria-label="Toggle Navigation Menu"
         >
           <Menu className="w-4 h-4" />
         </button>
+        <Link
+          href="/upload"
+          className="md:hidden flex items-center space-x-2 min-w-0"
+          aria-label="WellQC+ Home"
+        >
+          <div className="w-7 h-7 rounded-lg border border-slate-700/80 bg-slate-900 flex items-center justify-center shrink-0">
+            <WellQCIcon size={17} />
+          </div>
+          <span className="text-sm font-black tracking-tight text-white font-mono truncate">
+            Well<span className="text-cyan-400">QC</span>
+            <span className="text-emerald-400">+</span>
+          </span>
+        </Link>
       </div>
 
-      {/* Right section: System telemetry + Notifications + User context */}
+      {/* Right section: Workspace + System telemetry + Notifications + User context */}
       <div className="flex items-center space-x-2 md:space-x-3">
+        {/* Active Company Workspace Pill */}
+        {currentUser.organizationName && (
+          <Link
+            href="/profile"
+            className="hidden sm:inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 font-mono text-[10px] font-bold transition-colors max-w-[180px]"
+            title={`Company Workspace: ${currentUser.organizationName}`}
+          >
+            <Building2 className="w-3 h-3 shrink-0" />
+            <span className="truncate">{currentUser.organizationName}</span>
+          </Link>
+        )}
+
         {/* Tier Badge (Paid / Licensed Users Only) */}
         {(currentUser.tier || "FREE").toUpperCase() !== "FREE" && (
           <span className="flex items-center space-x-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono text-[9px] font-bold">

@@ -1,7 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import {
+  UploadCloud,
+  Database,
+  ShieldCheck,
+  FileText,
+  Menu,
+} from "lucide-react";
 import { Sidebar } from "@/components/ui/sidebar";
 import { Header } from "@/components/ui/header";
 import { DashboardTour } from "@/components/dashboard/dashboard-tour";
@@ -14,6 +22,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     name: string;
     email: string;
     department: string;
+    organizationId?: string | null;
+    organizationName?: string | null;
+    orgRole?: string;
     role?: string;
     tier?: string;
     avatarUrl?: string;
@@ -60,6 +71,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           name: user.name,
           email: user.email,
           department: user.department || "Subsurface Analytics",
+          organizationId: user.organizationId || null,
+          organizationName: user.organizationName || null,
+          orgRole: user.orgRole || "MEMBER",
           role: user.role || "USER",
           tier: user.tier || "FREE",
           avatarUrl: resolvedAvatar,
@@ -136,10 +150,52 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           onLogout={handleLogout}
           onToggleMobileNav={() => setMobileNavOpen((prev) => !prev)}
         />
-        <main className="flex-1 p-4 md:p-5 overflow-y-auto bg-wellqc-dark">
+        <main className="flex-1 p-3 sm:p-4 md:p-5 pb-20 md:pb-5 bg-wellqc-dark">
           {children}
         </main>
       </div>
+
+      {/* Mobile Bottom Quick-Navigation Bar (One-Handed Workstation Access) */}
+      <nav
+        aria-label="Mobile quick navigation"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-wellqc-panel/95 backdrop-blur-xl border-t border-wellqc-border px-1.5 pt-1.5 pb-safe shadow-[0_-8px_24px_rgba(0,0,0,0.3)]"
+      >
+        <div className="grid grid-cols-5 gap-1">
+          {[
+            { label: "Upload", href: "/upload", icon: UploadCloud },
+            { label: "Wells", href: "/wells", icon: Database },
+            { label: "QA 3D", href: "/qa-engine", icon: ShieldCheck },
+            { label: "Reports", href: "/reports", icon: FileText },
+          ].map((item) => {
+            const Icon = item.icon;
+            const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl font-mono text-[10px] font-bold transition-all active:scale-95 ${
+                  active
+                    ? "bg-cyan-500/15 text-cyan-400 border border-cyan-500/30"
+                    : "text-slate-400 hover:text-slate-200 border border-transparent"
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </Link>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(true)}
+            className="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl font-mono text-[10px] font-bold text-slate-400 hover:text-slate-200 border border-transparent transition-all active:scale-95"
+            aria-label="Open full navigation menu"
+          >
+            <Menu className="w-4 h-4 shrink-0" />
+            <span>More</span>
+          </button>
+        </div>
+      </nav>
+
       <DashboardTour isOpen={isTourOpen} onClose={() => setIsTourOpen(false)} />
     </div>
   );

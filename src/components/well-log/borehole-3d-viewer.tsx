@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import {
@@ -15,6 +15,13 @@ import {
   Eye,
   Compass,
   Scissors,
+  ZoomIn,
+  ZoomOut,
+  Hand,
+  Orbit,
+  ChevronUp,
+  ChevronDown,
+  Maximize2,
 } from "lucide-react";
 import { STANDARD_CURVES, standardiseMnemonic } from "@/lib/las/standardiser";
 import { isValidSample } from "./petrophysical-fills";
@@ -40,6 +47,7 @@ export interface Borehole3DViewerProps {
     curves: Record<string, number[]>;
   };
   anomalies?: {
+    id?: string;
     depthStart: number;
     depthEnd: number;
     curveMnemonic: string;
@@ -49,6 +57,16 @@ export interface Borehole3DViewerProps {
   }[];
   selectedDepth?: number | null;
   onDepthSelect?: (depth: number) => void;
+  onAnomalyClick?: (anomaly: {
+    id?: string;
+    depthStart: number;
+    depthEnd: number;
+    curveMnemonic: string;
+    anomalyType: string;
+    severity: string;
+    description: string;
+  }) => void;
+  compact?: boolean;
 }
 
 const CYLINDER_HEIGHT = 18;
@@ -136,16 +154,32 @@ export function Borehole3DViewer({
   anomalies = [],
   selectedDepth,
   onDepthSelect,
+  onAnomalyClick,
+  compact = false,
 }: Borehole3DViewerProps) {
   const mountRef = useRef<HTMLDivElement>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const slicerGroupRef = useRef<THREE.Group | null>(null);
   const autoRotateRef = useRef<boolean>(true);
+  const interactionModeRef = useRef<"ORBIT" | "PAN">("ORBIT");
+  const cameraAnimRef = useRef<{
+    active: boolean;
+    targetPos: THREE.Vector3;
+    camPos: THREE.Vector3;
+  }>({
+    active: false,
+    targetPos: new THREE.Vector3(),
+    camPos: new THREE.Vector3(),
+  });
   const onDepthSelectRef = useRef(onDepthSelect);
+  const onAnomalyClickRef = useRef(onAnomalyClick);
   useEffect(() => {
     onDepthSelectRef.current = onDepthSelect;
   }, [onDepthSelect]);
+  useEffect(() => {
+    onAnomalyClickRef.current = onAnomalyClick;
+  }, [onAnomalyClick]);
 
   const depthArr = useMemo(() => curvesData.depth || [], [curvesData.depth]);
   const curveKeys = useMemo(
@@ -197,6 +231,9 @@ export function Borehole3DViewer({
   const [showAnomalies, setShowAnomalies] = useState<boolean>(true);
   const [useTrajectory, setUseTrajectory] = useState<boolean>(Boolean(inclCurveKey));
   const [autoRotate, setAutoRotate] = useState<boolean>(true);
+  const [interactionMode, setInteractionMode] = useState<"ORBIT" | "PAN">("ORBIT");
+  const [cameraDepthPct, setCameraDepthPct] = useState<number>(50);
+  const [activeAnomalyIdx, setActiveAnomalyIdx] = useState<number>(-1);
   const [radiusScale, setRadiusScale] = useState<number>(1.0);
   const [slicePercent, setSlicePercent] = useState<number>(35);
   const [manualDepthInput, setManualDepthInput] = useState<string>("");
@@ -219,6 +256,16 @@ export function Borehole3DViewer({
       controlsRef.current.autoRotate = autoRotate;
     }
   }, [autoRotate]);
+
+  useEffect(() => {
+    interactionModeRef.current = interactionMode;
+    if (controlsRef.current) {
+      controlsRef.current.mouseButtons.LEFT =
+        interactionMode === "PAN" ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
+      controlsRef.current.touches.ONE =
+        interactionMode === "PAN" ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
+    }
+  }, [interactionMode]);
 
   const activeSeries = useMemo(
     () => (resolvedCurveKey ? curvesData.curves[resolvedCurveKey] || [] : []),
@@ -291,6 +338,118 @@ export function Borehole3DViewer({
   const winMaxDepth = ringSamples[ringSamples.length - 1]?.depth ?? fullMaxDepth;
   const winSpan = Math.max(1e-6, winMaxDepth - winMinDepth);
 
+  // Sorted anomalies within the active depth window (top to bottom)
+  const visibleWindowAnomalies = useMemo(() => {
+    return anomalies
+      .filter((a) => a.depthStart >= winMinDepth && a.depthStart <= winMaxDepth)
+      .sort((a, b) => a.depthStart - b.depthStart);
+  }, [anomalies, winMinDepth, winMaxDepth]);
+
+  /** Smoothly fly camera to a specific vertical depth percentage (0 = top, 100 = bottom) */
+  const flyToDepthPct = useCallback(
+    (pct: number, zoomDistance?: number) => {
+      const camera = cameraRef.current;
+      const controls = controlsRef.current;
+      if (!camera || !controls || ringSamples.length === 0) return;
+
+      const clampedPct = Math.max(0, Math.min(100, pct));
+      const rIdx = Math.min(
+        ringSamples.length - 1,
+        Math.max(0, Math.round((clampedPct / 100) * (ringSamples.length - 1)))
+      );
+      const ring = ringSamples[rIdx];
+      const targetY = CYLINDER_HEIGHT / 2 - (clampedPct / 100) * CYLINDER_HEIGHT;
+      const newTarget = new THREE.Vector3(ring.centerX, targetY, ring.centerZ);
+
+      // Preserve current horizontal viewing angle, optionally adjusting zoom distance
+      const offset = camera.position.clone().sub(controls.target);
+      if (offset.lengthSq() < 0.001) {
+        offset.set(6, 1.5, 9);
+      }
+      if (zoomDistance !== undefined) {
+        // Keep horizontal direction but level out vertical pitch slightly for clean side inspection
+        const horiz = new THREE.Vector3(offset.x, 0, offset.z);
+        if (horiz.lengthSq() < 0.01) horiz.set(0.55, 0, 0.83);
+        horiz.normalize();
+        offset.set(horiz.x * zoomDistance * 0.96, zoomDistance * 0.22, horiz.z * zoomDistance * 0.96);
+      }
+
+      cameraAnimRef.current = {
+        active: true,
+        targetPos: newTarget,
+        camPos: newTarget.clone().add(offset),
+      };
+      setCameraDepthPct(clampedPct);
+    },
+    [ringSamples]
+  );
+
+  /** Immediately scroll camera vertically along the borehole (used by the right-side scrollbar rail) */
+  const scrollCameraToPct = useCallback(
+    (pct: number) => {
+      const camera = cameraRef.current;
+      const controls = controlsRef.current;
+      if (!camera || !controls || ringSamples.length === 0) return;
+
+      cameraAnimRef.current.active = false;
+      const clampedPct = Math.max(0, Math.min(100, pct));
+      const rIdx = Math.min(
+        ringSamples.length - 1,
+        Math.max(0, Math.round((clampedPct / 100) * (ringSamples.length - 1)))
+      );
+      const ring = ringSamples[rIdx];
+      const newY = CYLINDER_HEIGHT / 2 - (clampedPct / 100) * CYLINDER_HEIGHT;
+      const deltaX = ring.centerX - controls.target.x;
+      const deltaY = newY - controls.target.y;
+      const deltaZ = ring.centerZ - controls.target.z;
+
+      controls.target.set(ring.centerX, newY, ring.centerZ);
+      camera.position.x += deltaX;
+      camera.position.y += deltaY;
+      camera.position.z += deltaZ;
+      controls.update();
+      setCameraDepthPct(clampedPct);
+    },
+    [ringSamples]
+  );
+
+  /** Smoothly zoom camera in or out around the current target */
+  const zoomCameraBy = useCallback((factor: number) => {
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!camera || !controls) return;
+
+    const offset = camera.position.clone().sub(controls.target);
+    const nextDist = Math.max(2.2, Math.min(44, offset.length() * factor));
+    offset.setLength(nextDist);
+    cameraAnimRef.current = {
+      active: true,
+      targetPos: controls.target.clone(),
+      camPos: controls.target.clone().add(offset),
+    };
+  }, []);
+
+  /** Fly directly to an anomaly by index (top-to-bottom), zoom close, and sync with QA table */
+  const focusAnomalyAtIndex = useCallback(
+    (idx: number) => {
+      if (visibleWindowAnomalies.length === 0) return;
+      const wrapped =
+        ((idx % visibleWindowAnomalies.length) + visibleWindowAnomalies.length) %
+        visibleWindowAnomalies.length;
+      const anom = visibleWindowAnomalies[wrapped];
+      const pct = Math.max(0, Math.min(100, ((anom.depthStart - winMinDepth) / winSpan) * 100));
+
+      setActiveAnomalyIdx(wrapped);
+      setAutoRotate(false);
+      setSlicePercent(pct);
+      setManualDepthInput(anom.depthStart.toFixed(1));
+      flyToDepthPct(pct, 6.2);
+      onDepthSelectRef.current?.(anom.depthStart);
+      onAnomalyClickRef.current?.(anom);
+    },
+    [visibleWindowAnomalies, winMinDepth, winSpan, flyToDepthPct]
+  );
+
   // Derive active slice percentage without synchronous setState-in-effect
   const externalSlicePct =
     selectedDepth !== null && selectedDepth !== undefined && winSpan > 0
@@ -322,6 +481,7 @@ export function Borehole3DViewer({
     const pct = Math.max(0, Math.min(100, ((clamped - nextWinMin) / span) * 100));
     setSlicePercent(pct);
     setManualDepthInput(clamped.toFixed(1));
+    flyToDepthPct(pct, 7.0);
     onDepthSelect?.(clamped);
   };
 
@@ -406,11 +566,45 @@ export function Borehole3DViewer({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
-    controls.minDistance = 4;
-    controls.maxDistance = 46;
+    controls.screenSpacePanning = true;
+    controls.enablePan = true;
+    controls.panSpeed = 1.25;
+    controls.zoomSpeed = 1.15;
+    controls.minDistance = 2.0;
+    controls.maxDistance = 48;
     controls.autoRotate = autoRotateRef.current;
     controls.autoRotateSpeed = 1.0;
+    controls.mouseButtons.LEFT =
+      interactionModeRef.current === "PAN" ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
+    controls.mouseButtons.RIGHT = THREE.MOUSE.PAN;
+    controls.touches.ONE =
+      interactionModeRef.current === "PAN" ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
     controlsRef.current = controls;
+
+    // Cancel automatic camera fly-to whenever the user manually grabs/scrolls
+    const handleControlsStart = () => {
+      cameraAnimRef.current.active = false;
+    };
+    controls.addEventListener("start", handleControlsStart);
+
+    // Shift + Wheel scrolls smoothly up/down along the borehole depth axis (without changing zoom)
+    const handleShiftWheelPan = (e: WheelEvent) => {
+      if (!e.shiftKey) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      cameraAnimRef.current.active = false;
+      const dist = camera.position.distanceTo(controls.target);
+      const panStep = (e.deltaY > 0 ? -1 : 1) * Math.max(0.35, dist * 0.065);
+      const nextY = Math.max(
+        -CYLINDER_HEIGHT / 2 - 0.5,
+        Math.min(CYLINDER_HEIGHT / 2 + 0.5, controls.target.y + panStep)
+      );
+      const actualDelta = nextY - controls.target.y;
+      controls.target.y = nextY;
+      camera.position.y += actualDelta;
+      controls.update();
+    };
+    renderer.domElement.addEventListener("wheel", handleShiftWheelPan, { passive: false, capture: true });
 
     // 3-Point Petrophysical Studio Lighting
     scene.add(new THREE.AmbientLight(0xffffff, 0.68));
@@ -827,13 +1021,83 @@ export function Borehole3DViewer({
       pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
 
-      const hits = raycaster.intersectObjects([...anomalyMeshes, boreholeMesh, ...ribbonMeshes], false);
+      // Priority 1: Direct click on a 3D Anomaly Halo Ring
+      const anomHits = anomalyMeshes.length > 0 ? raycaster.intersectObjects(anomalyMeshes, false) : [];
+      if (anomHits.length > 0) {
+        const mesh = anomHits[0].object as THREE.Mesh;
+        const anom = mesh.userData.anomaly as NonNullable<Borehole3DViewerProps["anomalies"]>[number];
+        const rIdx = mesh.userData.ringIdx as number;
+        const ring = ringSamples[rIdx];
+        const pct = Math.max(0, Math.min(100, ((anom.depthStart - winMinDepth) / winSpan) * 100));
+        setSlicePercent(pct);
+        setAutoRotate(false);
+
+        // Smoothly center and zoom camera right onto the clicked anomaly halo
+        const newTarget = new THREE.Vector3(ring.centerX, mesh.userData.ringY as number, ring.centerZ);
+        const curOffset = camera.position.clone().sub(controls.target);
+        const horiz = new THREE.Vector3(curOffset.x, 0, curOffset.z);
+        if (horiz.lengthSq() < 0.01) horiz.set(0.55, 0, 0.83);
+        horiz.normalize();
+        const focusDist = Math.min(curOffset.length(), 6.8);
+        cameraAnimRef.current = {
+          active: true,
+          targetPos: newTarget,
+          camPos: newTarget.clone().add(
+            new THREE.Vector3(horiz.x * focusDist * 0.96, focusDist * 0.2, horiz.z * focusDist * 0.96)
+          ),
+        };
+
+        onDepthSelectRef.current?.(anom.depthStart);
+        onAnomalyClickRef.current?.(anom);
+        return;
+      }
+
+      const hits = raycaster.intersectObjects([boreholeMesh, ...ribbonMeshes], false);
       if (hits.length > 0) {
         const hitY = hits[0].point.y;
         const pct = Math.max(0, Math.min(100, ((CYLINDER_HEIGHT / 2 - hitY) / CYLINDER_HEIGHT) * 100));
         setSlicePercent(pct);
         const resolvedDepth = winMinDepth + (pct / 100) * winSpan;
         onDepthSelectRef.current?.(resolvedDepth);
+
+        // If user clicked directly on an anomalous interval on the borehole, also highlight it
+        const overlapping = anomalies.find(
+          (a) => resolvedDepth >= a.depthStart - 2 && resolvedDepth <= (a.depthEnd ?? a.depthStart) + 2
+        );
+        if (overlapping) {
+          onAnomalyClickRef.current?.(overlapping);
+        }
+      }
+    };
+
+    // Double-click anywhere on the borehole or anomaly to smoothly zoom right into that depth
+    const handleDoubleClick = (e: MouseEvent) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+
+      const hits = raycaster.intersectObjects([...anomalyMeshes, boreholeMesh, ...ribbonMeshes], false);
+      if (hits.length > 0) {
+        const pt = hits[0].point;
+        const pct = Math.max(0, Math.min(100, ((CYLINDER_HEIGHT / 2 - pt.y) / CYLINDER_HEIGHT) * 100));
+        const rIdx = Math.min(numRings - 1, Math.max(0, Math.round((pct / 100) * (numRings - 1))));
+        const ring = ringSamples[rIdx];
+        const newTarget = new THREE.Vector3(ring.centerX, pt.y, ring.centerZ);
+        const curOffset = camera.position.clone().sub(controls.target);
+        const horiz = new THREE.Vector3(curOffset.x, 0, curOffset.z);
+        if (horiz.lengthSq() < 0.01) horiz.set(0.55, 0, 0.83);
+        horiz.normalize();
+        const zoomDist = 6.2;
+        setAutoRotate(false);
+        setSlicePercent(pct);
+        cameraAnimRef.current = {
+          active: true,
+          targetPos: newTarget,
+          camPos: newTarget.clone().add(
+            new THREE.Vector3(horiz.x * zoomDist * 0.96, zoomDist * 0.2, horiz.z * zoomDist * 0.96)
+          ),
+        };
       }
     };
 
@@ -841,6 +1105,7 @@ export function Borehole3DViewer({
     renderer.domElement.addEventListener("pointermove", handlePointerMove);
     renderer.domElement.addEventListener("pointerleave", handlePointerLeave);
     renderer.domElement.addEventListener("pointerup", handlePointerUp);
+    renderer.domElement.addEventListener("dblclick", handleDoubleClick);
 
     // ResizeObserver
     const resizeObserver = new ResizeObserver((entries) => {
@@ -857,9 +1122,50 @@ export function Borehole3DViewer({
     resizeObserver.observe(container);
 
     let animId = 0;
+    let lastReportedPct = 50;
+    const minTargetY = -CYLINDER_HEIGHT / 2 - 0.8;
+    const maxTargetY = CYLINDER_HEIGHT / 2 + 0.8;
+
     const animate = () => {
       animId = requestAnimationFrame(animate);
+
+      // Smoothly interpolate camera & target during fly-to / zoom-to-anomaly animations
+      if (cameraAnimRef.current.active) {
+        camera.position.lerp(cameraAnimRef.current.camPos, 0.12);
+        controls.target.lerp(cameraAnimRef.current.targetPos, 0.12);
+        if (
+          camera.position.distanceTo(cameraAnimRef.current.camPos) < 0.04 &&
+          controls.target.distanceTo(cameraAnimRef.current.targetPos) < 0.04
+        ) {
+          camera.position.copy(cameraAnimRef.current.camPos);
+          controls.target.copy(cameraAnimRef.current.targetPos);
+          cameraAnimRef.current.active = false;
+        }
+      }
+
       controls.update();
+
+      // Keep vertical pan target within the borehole top-to-bottom span so the well never disappears
+      if (controls.target.y < minTargetY) {
+        const diff = minTargetY - controls.target.y;
+        controls.target.y = minTargetY;
+        camera.position.y += diff;
+      } else if (controls.target.y > maxTargetY) {
+        const diff = maxTargetY - controls.target.y;
+        controls.target.y = maxTargetY;
+        camera.position.y += diff;
+      }
+
+      // Sync vertical scrollbar thumb with live 3D camera target depth
+      const currentPct = Math.max(
+        0,
+        Math.min(100, ((CYLINDER_HEIGHT / 2 - controls.target.y) / CYLINDER_HEIGHT) * 100)
+      );
+      if (Math.abs(currentPct - lastReportedPct) > 0.6) {
+        lastReportedPct = currentPct;
+        setCameraDepthPct(currentPct);
+      }
+
       renderer.render(scene, camera);
     };
     animate();
@@ -867,10 +1173,13 @@ export function Borehole3DViewer({
     return () => {
       cancelAnimationFrame(animId);
       if (hoverRafId) cancelAnimationFrame(hoverRafId);
+      controls.removeEventListener("start", handleControlsStart);
+      renderer.domElement.removeEventListener("wheel", handleShiftWheelPan, { capture: true });
       renderer.domElement.removeEventListener("pointerdown", handlePointerDown);
       renderer.domElement.removeEventListener("pointermove", handlePointerMove);
       renderer.domElement.removeEventListener("pointerleave", handlePointerLeave);
       renderer.domElement.removeEventListener("pointerup", handlePointerUp);
+      renderer.domElement.removeEventListener("dblclick", handleDoubleClick);
       resizeObserver.disconnect();
       controls.dispose();
       disposables.forEach((d) => d.dispose());
@@ -901,15 +1210,20 @@ export function Borehole3DViewer({
 
   const setCameraPreset = (preset: "ISO" | "SIDE" | "TOP") => {
     if (!cameraRef.current || !controlsRef.current) return;
-    if (preset === "ISO") {
-      cameraRef.current.position.set(12, 4, 18);
-    } else if (preset === "SIDE") {
-      cameraRef.current.position.set(0, 0, 22);
-    } else {
-      cameraRef.current.position.set(0, 22, 2);
-    }
-    controlsRef.current.target.set(0, 0, 0);
-    controlsRef.current.update();
+    const targetPos = new THREE.Vector3(0, 0, 0);
+    const camPos =
+      preset === "ISO"
+        ? new THREE.Vector3(12, 4, 18)
+        : preset === "SIDE"
+          ? new THREE.Vector3(0, 0, 22)
+          : new THREE.Vector3(0, 22, 2);
+
+    cameraAnimRef.current = {
+      active: true,
+      targetPos,
+      camPos,
+    };
+    setCameraDepthPct(50);
   };
 
   if (curveKeys.length === 0 || depthArr.length < 2) {
@@ -933,13 +1247,13 @@ export function Borehole3DViewer({
               3D Borehole Cylinder &amp; Petrel Log Ribbons — {wellName}
             </h4>
             <p className="text-[11px] font-mono text-wellqc-muted">
-              Hover borehole or anomaly rings to inspect rock, water &amp; pay • Click to lock depth • {ringSamples.length} rings
+              Left-drag to {interactionMode === "PAN" ? "pan up/down" : "orbit 360°"} • Right-drag or right rail to scroll top-to-bottom • Double-click to zoom • {ringSamples.length} rings
             </p>
           </div>
         </div>
 
         {/* Camera Presets */}
-        <div className="flex items-center gap-1.5 font-mono text-[11px]">
+        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
           <button
             type="button"
             onClick={() => setAutoRotate((r) => !r)}
@@ -990,9 +1304,15 @@ export function Borehole3DViewer({
       </div>
 
       {/* Main Split: 3D WebGL Viewport + Petrophysical Control Sidebar */}
-      <div className="grid grid-cols-1 lg:grid-cols-12">
+      <div className={compact ? "grid grid-cols-1" : "grid grid-cols-1 lg:grid-cols-12"}>
         {/* 3D Canvas Container */}
-        <div className="lg:col-span-8 relative bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950 min-h-[560px] lg:min-h-[650px]">
+        <div
+          className={`dark-surface ${
+            compact
+              ? "min-h-[360px] sm:min-h-[420px]"
+              : "lg:col-span-8 min-h-[420px] sm:min-h-[560px] lg:min-h-[650px]"
+          } relative bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950 overflow-hidden`}
+        >
           {webglError ? (
             <div className="absolute inset-0 flex items-center justify-center p-8 text-center">
               <div className="max-w-md space-y-2 font-mono text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 p-5 rounded-xl">
@@ -1002,27 +1322,217 @@ export function Borehole3DViewer({
               </div>
             </div>
           ) : (
-            <div ref={mountRef} className="w-full h-full min-h-[560px] lg:min-h-[650px] cursor-grab active:cursor-grabbing" />
+            <div
+              ref={mountRef}
+              className={`w-full h-full touch-none ${
+                compact
+                  ? "min-h-[360px] sm:min-h-[420px]"
+                  : "min-h-[420px] sm:min-h-[560px] lg:min-h-[650px]"
+              } ${
+                interactionMode === "PAN"
+                  ? "cursor-move"
+                  : "cursor-grab active:cursor-grabbing"
+              }`}
+            />
           )}
 
           {/* Top-Left Depth Extent & Ribbon Legend Badge */}
-          <div className="absolute top-3 left-3 pointer-events-none bg-slate-950/85 backdrop-blur-md border border-slate-800 rounded-xl px-3 py-2 font-mono text-[10px] space-y-1 text-slate-300">
-            <div className="flex items-center gap-1.5 text-cyan-400 font-bold">
-              <Compass className="w-3.5 h-3.5" />
-              <span>
-                WINDOW: {winMinDepth.toFixed(0)} – {winMaxDepth.toFixed(0)} {depthUnit}
+          <div className="absolute top-3 left-3 max-w-[46%] sm:max-w-none pointer-events-none bg-slate-950/85 backdrop-blur-md border border-slate-800 rounded-xl px-2.5 sm:px-3 py-1.5 sm:py-2 font-mono text-[9px] sm:text-[10px] space-y-1 text-slate-300">
+            <div className="flex items-center gap-1.5 text-cyan-400 font-bold truncate">
+              <Compass className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+              <span className="truncate">
+                {winMinDepth.toFixed(0)}–{winMaxDepth.toFixed(0)} {depthUnit}
               </span>
             </div>
             {showLogRibbons && (grCurveKey || rtCurveKey) && (
-              <div className="text-slate-400 flex items-center gap-2">
+              <div className="hidden sm:flex text-slate-400 items-center gap-2">
                 {grCurveKey && <span className="text-yellow-300">← West Fin: {grCurveKey}</span>}
                 {rtCurveKey && <span className="text-rose-400">East Fin: {rtCurveKey} →</span>}
               </div>
             )}
           </div>
 
+          {/* Top-Right Floating Interactive Mode & Zoom Controls */}
+          <div className="absolute top-3 right-12 z-20 flex items-center gap-1.5 bg-slate-950/88 backdrop-blur-md border border-slate-800 rounded-xl p-1 font-mono text-[10px] shadow-xl">
+            <button
+              type="button"
+              onClick={() => setInteractionMode("ORBIT")}
+              className={`px-2 py-1 rounded-lg flex items-center gap-1 font-bold transition-colors cursor-pointer ${
+                interactionMode === "ORBIT"
+                  ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40"
+                  : "text-slate-400 hover:text-white border border-transparent"
+              }`}
+              title="Orbit Mode: Left-drag rotates 360°, Right-drag pans up/down"
+            >
+              <Orbit className="w-3 h-3" />
+              <span className="hidden sm:inline">Orbit</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setInteractionMode("PAN")}
+              className={`px-2 py-1 rounded-lg flex items-center gap-1 font-bold transition-colors cursor-pointer ${
+                interactionMode === "PAN"
+                  ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                  : "text-slate-400 hover:text-white border border-transparent"
+              }`}
+              title="Drag / Scroll Mode: Left-drag moves smoothly up & down the borehole"
+            >
+              <Hand className="w-3 h-3" />
+              <span className="hidden sm:inline">Drag</span>
+            </button>
+            <div className="w-px h-4 bg-slate-800 mx-0.5" />
+            <button
+              type="button"
+              onClick={() => zoomCameraBy(0.75)}
+              className="p-1.5 rounded-lg text-slate-300 hover:text-cyan-300 hover:bg-slate-800/80 transition-colors cursor-pointer"
+              title="Zoom In Closer"
+              aria-label="Zoom in"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => zoomCameraBy(1.33)}
+              className="p-1.5 rounded-lg text-slate-300 hover:text-cyan-300 hover:bg-slate-800/80 transition-colors cursor-pointer"
+              title="Zoom Out"
+              aria-label="Zoom out"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setCameraPreset("ISO")}
+              className="p-1.5 rounded-lg text-slate-300 hover:text-cyan-300 hover:bg-slate-800/80 transition-colors cursor-pointer"
+              title="Fit Full Borehole View"
+              aria-label="Fit full view"
+            >
+              <Maximize2 className="w-3 h-3" />
+            </button>
+          </div>
+
+          {/* Right-Edge Interactive Borehole Vertical Depth Scrollbar & Anomaly Minimap */}
+          <div className="absolute top-3 bottom-3 right-2 sm:right-2.5 z-20 w-8 sm:w-7 flex flex-col items-center justify-between bg-slate-950/85 backdrop-blur-md border border-slate-800 rounded-xl py-2 px-1 select-none shadow-xl">
+            <button
+              type="button"
+              onClick={() => flyToDepthPct(0)}
+              className="text-[8px] font-mono font-bold text-cyan-400 hover:text-white leading-none cursor-pointer"
+              title={`Jump to Top (${winMinDepth.toFixed(0)} ${depthUnit})`}
+            >
+              TOP
+            </button>
+
+            {/* Draggable Vertical Track */}
+            <div
+              className="relative flex-1 w-full my-2 flex items-center justify-center cursor-ns-resize touch-none"
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                const rect = e.currentTarget.getBoundingClientRect();
+                const pct = ((e.clientY - rect.top) / rect.height) * 100;
+                scrollCameraToPct(pct);
+              }}
+              onPointerMove={(e) => {
+                if (e.buttons !== 1) return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                const pct = ((e.clientY - rect.top) / rect.height) * 100;
+                scrollCameraToPct(pct);
+              }}
+              title="Drag to scroll zoomed 3D view smoothly from top to bottom"
+            >
+              {/* Center Borehole Track Line */}
+              <div className="w-1 h-full rounded-full bg-slate-800 relative">
+                {/* Anomaly Tick Markers on Rail (Click to fly straight to anomaly) */}
+                {showAnomalies &&
+                  visibleWindowAnomalies.slice(0, 40).map((anom, idx) => {
+                    const pct = Math.max(
+                      0,
+                      Math.min(100, ((anom.depthStart - winMinDepth) / winSpan) * 100)
+                    );
+                    const isCrit = anom.severity === "CRITICAL";
+                    return (
+                      <button
+                        key={anom.id || `${anom.depthStart}-${idx}`}
+                        type="button"
+                        onPointerDown={(ev) => {
+                          ev.stopPropagation();
+                          focusAnomalyAtIndex(idx);
+                        }}
+                        style={{ top: `${pct}%` }}
+                        className={`absolute left-1/2 -translate-x-1/2 -translate-y-1/2 w-3.5 h-1.5 rounded-full transition-transform hover:scale-125 cursor-pointer ${
+                          isCrit
+                            ? "bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.85)]"
+                            : "bg-amber-400 shadow-[0_0_5px_rgba(245,158,11,0.75)]"
+                        }`}
+                        title={`Zoom to ${anom.anomalyType.replace(/_/g, " ")} (${anom.curveMnemonic}) @ ${anom.depthStart.toFixed(1)} ${depthUnit}`}
+                      />
+                    );
+                  })}
+
+                {/* Active Camera Viewport Thumb */}
+                <div
+                  style={{ top: `${cameraDepthPct}%` }}
+                  className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-cyan-400 border-2 border-slate-950 shadow-[0_0_10px_rgba(34,211,238,0.9)] pointer-events-none transition-[top] duration-75"
+                />
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => flyToDepthPct(100)}
+              className="text-[8px] font-mono font-bold text-slate-400 hover:text-white leading-none cursor-pointer"
+              title={`Jump to Base (${winMaxDepth.toFixed(0)} ${depthUnit})`}
+            >
+              BOT
+            </button>
+          </div>
+
+          {/* Bottom-Right Anomaly Stepper Pill (Fly Top-to-Bottom Across Anomalies) */}
+          {showAnomalies && visibleWindowAnomalies.length > 0 && (
+            <div className="absolute bottom-3 right-12 z-20 flex items-center gap-1 bg-slate-950/90 backdrop-blur-md border border-rose-500/35 rounded-xl px-2 py-1.5 font-mono text-[10px] shadow-xl">
+              <AlertTriangle className="w-3 h-3 text-rose-400 shrink-0" />
+              <span className="text-slate-200 font-bold whitespace-nowrap px-1">
+                {activeAnomalyIdx >= 0 && activeAnomalyIdx < visibleWindowAnomalies.length
+                  ? `Anomaly ${activeAnomalyIdx + 1}/${visibleWindowAnomalies.length}`
+                  : `${visibleWindowAnomalies.length} Anomalies`}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  focusAnomalyAtIndex(
+                    activeAnomalyIdx <= 0 ? visibleWindowAnomalies.length - 1 : activeAnomalyIdx - 1
+                  )
+                }
+                className="p-1 rounded-lg bg-slate-900 hover:bg-rose-500/20 border border-slate-700 hover:border-rose-400/50 text-slate-200 hover:text-rose-200 transition-colors cursor-pointer"
+                title="Zoom to previous (shallower) anomaly"
+                aria-label="Previous anomaly"
+              >
+                <ChevronUp className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  focusAnomalyAtIndex(
+                    activeAnomalyIdx < 0 ? 0 : activeAnomalyIdx + 1
+                  )
+                }
+                className="p-1 rounded-lg bg-slate-900 hover:bg-rose-500/20 border border-slate-700 hover:border-rose-400/50 text-slate-200 hover:text-rose-200 transition-colors cursor-pointer"
+                title="Zoom to next (deeper) anomaly"
+                aria-label="Next anomaly"
+              >
+                <ChevronDown className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+
           {/* Bottom-Left Colorbar Overlay */}
-          <div className="absolute bottom-3 left-3 right-3 sm:right-auto sm:w-72 pointer-events-none bg-slate-950/85 backdrop-blur-md border border-slate-800 rounded-xl p-3 font-mono text-[10px] space-y-1.5">
+          <div
+            className={`absolute ${
+              showAnomalies && visibleWindowAnomalies.length > 0
+                ? "bottom-14 sm:bottom-3"
+                : "bottom-3"
+            } left-3 ${
+              compact ? "w-48 sm:w-52" : "right-12 sm:right-auto sm:w-64"
+            } pointer-events-none bg-slate-950/85 backdrop-blur-md border border-slate-800 rounded-xl p-2.5 sm:p-3 font-mono text-[10px] space-y-1.5`}
+          >
             <div className="flex items-center justify-between text-slate-200 font-bold">
               <span>{resolvedCurveKey} ({activeStd.standardMnemonic})</span>
               <span className="text-cyan-400">{activeUnit || "units"}</span>
@@ -1038,55 +1548,43 @@ export function Borehole3DViewer({
             </div>
           </div>
 
-          {/* Live 3D Hover Tooltip: Lithology (Sand / Shale / Rock), Fluid (Water / Pay) & Anomaly Diagnostics */}
+          {/* Docked Side Hover Inspector Frame (anchored left so it never blocks the 3D borehole) */}
           {hoverInfo && (
-            <div
-              className="absolute z-30 pointer-events-none w-72 bg-slate-950/95 backdrop-blur-xl border border-cyan-500/40 rounded-2xl shadow-2xl p-3.5 font-mono text-[11px] space-y-2.5"
-              style={{
-                left: `${Math.min(
-                  Math.max(12, hoverInfo.x + 18),
-                  Math.max(12, (hoverInfo.containerW || 640) - 304)
-                )}px`,
-                top: `${Math.min(
-                  Math.max(12, hoverInfo.y - 20),
-                  Math.max(12, (hoverInfo.containerH || 580) - 240)
-                )}px`,
-              }}
-            >
+            <div className="absolute top-14 sm:top-16 left-3 z-30 pointer-events-none w-48 sm:w-52 max-h-[58%] overflow-hidden bg-slate-950/92 backdrop-blur-xl border border-cyan-500/40 rounded-xl shadow-2xl p-2.5 font-mono text-[10px] space-y-1.5 animate-in fade-in duration-100">
               {/* Header Depth */}
-              <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
-                <div className="flex items-center gap-1.5 text-cyan-400 font-black text-xs">
-                  <Crosshair className="w-3.5 h-3.5" />
+              <div className="flex items-center justify-between gap-1 border-b border-slate-800 pb-1">
+                <div className="flex items-center gap-1 text-cyan-400 font-black text-[11px] truncate">
+                  <Crosshair className="w-3 h-3 shrink-0" />
                   <span>{hoverInfo.ring.depth.toFixed(1)} {depthUnit}</span>
                 </div>
                 {hoverInfo.hoveredAnomaly ? (
-                  <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[9px] font-black uppercase">
-                    ANOMALY RING
+                  <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[8px] font-black uppercase shrink-0">
+                    {onAnomalyClick ? "Click Fix" : "ANOMALY"}
                   </span>
                 ) : (
-                  <span className="text-[9px] text-slate-400">Click to Lock Depth</span>
+                  <span className="text-[8px] text-slate-400 shrink-0">Click Lock</span>
                 )}
               </div>
 
-              {/* Highlighted Anomaly Diagnostic Banner (when hovering an anomaly ring or anomalous interval) */}
+              {/* Highlighted Anomaly Diagnostic Banner (compact) */}
               {(hoverInfo.hoveredAnomaly || hoverInfo.overlappingAnomalies.length > 0) && (() => {
                 const anom = hoverInfo.hoveredAnomaly || hoverInfo.overlappingAnomalies[0];
                 const isCrit = anom.severity === "CRITICAL";
                 return (
                   <div
-                    className={`p-2 rounded-xl border space-y-1 ${isCrit
+                    className={`p-1.5 rounded-lg border space-y-0.5 ${isCrit
                       ? "bg-rose-500/15 border-rose-500/40 text-rose-200"
                       : "bg-amber-500/15 border-amber-500/40 text-amber-200"
                       }`}
                   >
-                    <div className="flex items-center justify-between gap-1 text-[10px] font-black uppercase">
+                    <div className="flex items-center justify-between gap-1 text-[9px] font-black uppercase">
                       <span className="flex items-center gap-1 truncate">
-                        <AlertTriangle className="w-3 h-3 shrink-0" />
-                        <span>{anom.anomalyType.replace(/_/g, " ")}</span>
+                        <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                        <span className="truncate">{anom.anomalyType.replace(/_/g, " ")}</span>
                       </span>
                       <span className="shrink-0 opacity-80">{anom.curveMnemonic}</span>
                     </div>
-                    <p className="text-[10px] font-sans leading-snug text-slate-200">
+                    <p className="text-[9px] font-sans leading-tight text-slate-200 line-clamp-2">
                       {anom.description}
                     </p>
                   </div>
@@ -1094,25 +1592,25 @@ export function Borehole3DViewer({
               })()}
 
               {/* Petrophysical Facies & Fluid Interpretation */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-400 text-[10px]">Rock / Facies:</span>
-                  <span className="flex items-center gap-1.5 font-bold text-right truncate" style={{ color: hoverInfo.classification.lithologyColor }}>
-                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: hoverInfo.classification.lithologyColor }} />
+              <div className="space-y-1 text-[9.5px]">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-slate-400 shrink-0">Rock:</span>
+                  <span className="flex items-center gap-1 font-bold text-right truncate" style={{ color: hoverInfo.classification.lithologyColor }}>
+                    <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: hoverInfo.classification.lithologyColor }} />
                     <span className="truncate">{hoverInfo.classification.lithology}</span>
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-400 text-[10px]">Fluid Content:</span>
-                  <span className="flex items-center gap-1.5 font-bold text-right truncate" style={{ color: hoverInfo.classification.fluidColor }}>
-                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: hoverInfo.classification.fluidColor }} />
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-slate-400 shrink-0">Fluid:</span>
+                  <span className="flex items-center gap-1 font-bold text-right truncate" style={{ color: hoverInfo.classification.fluidColor }}>
+                    <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: hoverInfo.classification.fluidColor }} />
                     <span className="truncate">{hoverInfo.classification.fluid}</span>
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-400 text-[10px]">Borehole:</span>
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-slate-400 shrink-0">Hole:</span>
                   <span className="font-bold text-right truncate" style={{ color: hoverInfo.classification.boreholeColor }}>
                     {hoverInfo.classification.boreholeState}
                   </span>
@@ -1120,35 +1618,35 @@ export function Borehole3DViewer({
               </div>
 
               {/* Multi-Curve Readings Grid */}
-              <div className="grid grid-cols-2 gap-x-3 gap-y-1 pt-1.5 border-t border-slate-800 text-[10px]">
+              <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 pt-1 border-t border-slate-800 text-[9px]">
                 {hoverInfo.ring.grVal !== null && (
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">GR:</span>
-                    <span className="text-yellow-300 font-bold">{hoverInfo.ring.grVal.toFixed(1)} gAPI</span>
+                  <div className="flex justify-between gap-1">
+                    <span className="text-slate-400">GR</span>
+                    <span className="text-yellow-300 font-bold">{hoverInfo.ring.grVal.toFixed(1)}</span>
                   </div>
                 )}
                 {hoverInfo.ring.rtVal !== null && (
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">RT:</span>
-                    <span className="text-rose-300 font-bold">{hoverInfo.ring.rtVal.toFixed(2)} Ω·m</span>
+                  <div className="flex justify-between gap-1">
+                    <span className="text-slate-400">RT</span>
+                    <span className="text-rose-300 font-bold">{hoverInfo.ring.rtVal.toFixed(1)}</span>
                   </div>
                 )}
                 {hoverInfo.ring.rhobVal !== null && (
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">RHOB:</span>
-                    <span className="text-amber-300 font-bold">{hoverInfo.ring.rhobVal.toFixed(2)} g/cc</span>
+                  <div className="flex justify-between gap-1">
+                    <span className="text-slate-400">RHOB</span>
+                    <span className="text-amber-300 font-bold">{hoverInfo.ring.rhobVal.toFixed(2)}</span>
                   </div>
                 )}
                 {hoverInfo.ring.nphiVal !== null && (
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">NPHI:</span>
+                  <div className="flex justify-between gap-1">
+                    <span className="text-slate-400">NPHI</span>
                     <span className="text-sky-300 font-bold">{hoverInfo.ring.nphiVal.toFixed(2)}</span>
                   </div>
                 )}
                 {hoverInfo.ring.caliVal !== null && (
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">CALI:</span>
-                    <span className="text-purple-300 font-bold">{hoverInfo.ring.caliVal.toFixed(2)} in</span>
+                  <div className="flex justify-between gap-1">
+                    <span className="text-slate-400">CALI</span>
+                    <span className="text-purple-300 font-bold">{hoverInfo.ring.caliVal.toFixed(2)}</span>
                   </div>
                 )}
               </div>
@@ -1157,7 +1655,13 @@ export function Borehole3DViewer({
         </div>
 
         {/* Right Controls & Live Horizon Telemetry Sidebar */}
-        <div className="lg:col-span-4 border-t lg:border-t-0 lg:border-l border-wellqc-border bg-wellqc-panel/70 p-4 sm:p-5 space-y-4 font-mono text-xs overflow-y-auto max-h-[650px]">
+        <div
+          className={`${
+            compact
+              ? "border-t max-h-[430px]"
+              : "lg:col-span-4 border-t lg:border-t-0 lg:border-l max-h-[650px]"
+          } border-wellqc-border bg-wellqc-panel/70 p-4 sm:p-5 space-y-4 font-mono text-xs overflow-y-auto`}
+        >
           {/* 1. Color Attribute Curve Selector */}
           <div className="space-y-1.5">
             <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">

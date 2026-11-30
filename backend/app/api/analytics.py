@@ -5,6 +5,7 @@ from sqlalchemy import func, desc
 from backend.app.core.database import get_db
 from backend.app.core.dependencies import get_current_user
 from backend.app.core.security import normalize_role
+from backend.app.core.tenancy import well_access_filter
 from backend.app.models.models import Anomaly, QualityReport, User, Well
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
@@ -59,9 +60,9 @@ def get_analytics(
             )
         )
 
-        is_admin = normalize_role(current_user.role) == "ADMIN"
-        if not is_admin:
-            query = query.filter(Well.ownerId == current_user.id)
+        access_expr = well_access_filter(current_user)
+        if access_expr is not None:
+            query = query.filter(access_expr)
 
         # Filters
         if basin and basin.strip() and basin.strip().upper() != "ALL":
@@ -75,8 +76,8 @@ def get_analytics(
 
         # Available options for filter dropdowns (queried before filtering)
         all_wells_scope = db.query(Well)
-        if not is_admin:
-            all_wells_scope = all_wells_scope.filter(Well.ownerId == current_user.id)
+        if access_expr is not None:
+            all_wells_scope = all_wells_scope.filter(access_expr)
         all_wells_for_filters = all_wells_scope.all()
 
         available_basins = sorted(list({w.basin for w in all_wells_for_filters if w.basin}))

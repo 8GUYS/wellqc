@@ -15,6 +15,7 @@ from backend.app.core.dependencies import (
     require_paid_subscription,
 )
 from backend.app.core.security import normalize_role
+from backend.app.core.tenancy import can_access_well, well_access_filter
 from backend.app.models.models import ActivityLog, User, Well, QualityReport, Anomaly
 from backend.app.services.cleaner import clean_las_log_data, CleaningOptions, ApprovedFix, NullMarkerMissingError
 from backend.app.services.imputation import recommend_for_gaps
@@ -109,8 +110,9 @@ def get_qa_engine_overview(
     try:
         if current_user:
             query = db.query(Well.id)
-            if normalize_role(current_user.role) != "ADMIN":
-                query = query.filter(Well.ownerId == current_user.id)
+            access_expr = well_access_filter(current_user)
+            if access_expr is not None:
+                query = query.filter(access_expr)
             user_well_ids = [w[0] for w in query.all()]
             total_wells = len(user_well_ids)
 
@@ -210,9 +212,7 @@ def _resolve_target_las(
             )
         db_well = db.query(Well).filter(Well.id == well_id).first()
         if db_well:
-            is_admin = (normalize_role(current_user.role) == "ADMIN")
-            is_owner = (db_well.ownerId == current_user.id)
-            if not is_admin and not is_owner:
+            if not can_access_well(current_user, db_well):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="You do not have permission to use this well.",

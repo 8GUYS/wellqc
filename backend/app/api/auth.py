@@ -16,7 +16,8 @@ from backend.app.core.security import (
     read_password_reset_token,
     normalize_role,
 )
-from backend.app.models.models import User, ActivityLog, ClientInvite
+from backend.app.models.models import User, ActivityLog, ClientInvite, Organization
+from backend.app.core.tenancy import get_or_create_organization
 from backend.app.schemas.auth import (
     LoginRequest,
     RegisterRequest,
@@ -32,12 +33,16 @@ from backend.app.core.rate_limit import RateLimitDependency
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 def _format_user(user: User) -> dict:
+    org_obj = getattr(user, "organization", None)
     return {
         "id": user.id,
         "name": user.name,
         "email": user.email,
         "role": normalize_role(user.role),
         "department": user.department or "",
+        "organizationId": getattr(user, "organizationId", None),
+        "organizationName": org_obj.name if org_obj else None,
+        "orgRole": getattr(user, "orgRole", None) or ("ORG_ADMIN" if org_obj and normalize_role(user.role) == "ADMIN" else "MEMBER"),
         "avatarUrl": getattr(user, "avatarUrl", None) or "",
         "tier": user.tier or "FREE",
         "freeChecksUsed": user.freeChecksUsed or 0,
@@ -235,12 +240,34 @@ def register(req: RegisterRequest, response: Response, request: Request, db: Ses
 
     now = datetime.now(timezone.utc)
     is_verified = (invite is not None) or (not settings.REQUIRE_EMAIL_VERIFICATION)
+
+    org_id = None
+    org_role = "MEMBER"
+    if invite:
+        org = None
+        if getattr(invite, "organizationId", None):
+            org = db.query(Organization).filter(Organization.id == invite.organizationId).first()
+        if not org and invite.company:
+            org = get_or_create_organization(
+                db,
+                invite.company,
+                plan_tier=invite.planTier or "PRO",
+                max_seats=max(1, invite.maxSeats or 10),
+            )
+            invite.organizationId = org.id
+        if org:
+            org_id = org.id
+            existing_members = db.query(User).filter(User.organizationId == org.id).count()
+            org_role = "ORG_ADMIN" if existing_members == 0 else "MEMBER"
+
     new_user = User(
         name=safe_name,
         email=safe_email,
         passwordHash=hash_password(req.password),
         role=safe_role,
         department=invite.company if invite else None,
+        organizationId=org_id,
+        orgRole=org_role,
         tier=invite.planTier if invite else "FREE",
         ndaAcceptedAt=now,
         isEmailVerified=is_verified,

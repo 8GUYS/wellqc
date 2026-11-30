@@ -4,7 +4,7 @@ Company Workspaces (Organization Multi-Tenancy) Helpers.
 Provides shared, backward-compatible tenant resolution so invited teammates
 from the same petroleum operating company automatically share wells, LAS files,
 analytics, and custom mnemonic alias dictionaries—while solo users remain
-strictly isolated to their own account.
+strictly isolated to their own account and unmigrated databases never crash.
 """
 
 import re
@@ -13,6 +13,36 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from backend.app.core.security import normalize_role
 from backend.app.models.models import CustomAlias, Organization, User, Well
+
+_ORG_SCHEMA_READY: bool = False
+
+
+def set_org_schema_ready(ready: bool) -> None:
+    global _ORG_SCHEMA_READY
+    _ORG_SCHEMA_READY = bool(ready)
+
+
+def is_org_schema_ready() -> bool:
+    return _ORG_SCHEMA_READY
+
+
+def safe_user_org_id(user: Optional[User]) -> Optional[str]:
+    """Read user.organizationId only when the DB schema has been migrated."""
+    if not user or not _ORG_SCHEMA_READY:
+        return None
+    try:
+        return getattr(user, "organizationId", None)
+    except Exception:
+        return None
+
+
+def safe_user_org_role(user: Optional[User]) -> str:
+    if not user or not _ORG_SCHEMA_READY:
+        return "MEMBER"
+    try:
+        return getattr(user, "orgRole", None) or "MEMBER"
+    except Exception:
+        return "MEMBER"
 
 
 def slugify_org_name(name: str) -> str:
@@ -33,7 +63,6 @@ def get_or_create_organization(
 
     org = db.query(Organization).filter(Organization.slug == slug).first()
     if org:
-        # Upgrade seat cap / tier if a newer invite grants higher capacity
         if max_seats and (org.maxSeats or 1) < max_seats:
             org.maxSeats = max_seats
         if plan_tier and plan_tier.upper() == "ENTERPRISE" and (org.planTier or "").upper() != "ENTERPRISE":
@@ -58,9 +87,10 @@ def well_access_filter(user: User):
     """
     if normalize_role(user.role) == "ADMIN":
         return None
-    if getattr(user, "organizationId", None):
+    user_org = safe_user_org_id(user)
+    if user_org:
         return or_(
-            Well.organizationId == user.organizationId,
+            Well.organizationId == user_org,
             Well.ownerId == user.id,
         )
     return Well.ownerId == user.id
@@ -72,10 +102,14 @@ def can_access_well(user: User, well: Well) -> bool:
         return True
     if well.ownerId == user.id:
         return True
-    user_org = getattr(user, "organizationId", None)
-    well_org = getattr(well, "organizationId", None)
-    if user_org and well_org and user_org == well_org:
-        return True
+    user_org = safe_user_org_id(user)
+    if user_org:
+        try:
+            well_org = getattr(well, "organizationId", None)
+            if well_org and user_org == well_org:
+                return True
+        except Exception:
+            pass
     return False
 
 
@@ -86,7 +120,7 @@ def alias_access_filter(user: Optional[User]):
     conditions = [CustomAlias.userId == user_id]
     if user_email:
         conditions.append(CustomAlias.userEmail == user_email)
-    user_org = getattr(user, "organizationId", None) if user else None
+    user_org = safe_user_org_id(user)
     if user_org:
         conditions.append(CustomAlias.organizationId == user_org)
     return or_(*conditions)

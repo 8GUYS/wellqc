@@ -9,7 +9,7 @@ from sqlalchemy import desc, asc, or_
 from backend.app.core.database import get_db
 from backend.app.core.dependencies import get_current_user
 from backend.app.core.security import normalize_role
-from backend.app.core.tenancy import can_access_well, well_access_filter
+from backend.app.core.tenancy import can_access_well, is_org_schema_ready, safe_user_org_id, well_access_filter
 from backend.app.core.rate_limit import RateLimitDependency
 from backend.app.models.models import (
     ActivityLog,
@@ -207,7 +207,7 @@ def list_wells(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    cache_key = f"{current_user.id}:{getattr(current_user, 'organizationId', None) or 'solo'}:{normalize_role(current_user.role)}"
+    cache_key = f"{current_user.id}:{safe_user_org_id(current_user) or 'solo'}:{normalize_role(current_user.role)}"
     now = datetime.now(timezone.utc).timestamp()
     if cache_key in _wells_cache:
         cached_ts, cached_data = _wells_cache[cache_key]
@@ -301,11 +301,12 @@ def create_well(
         well.latitude = req.latitude or 0.0
         well.longitude = req.longitude or 0.0
         well.tdFt = req.tdFt or 0.0
-        if getattr(current_user, "organizationId", None) and not well.organizationId:
-            well.organizationId = current_user.organizationId
+        user_org = safe_user_org_id(current_user)
+        if user_org and is_org_schema_ready() and not getattr(well, "organizationId", None):
+            well.organizationId = user_org
         well.updatedAt = now
     else:
-        well = Well(
+        well_kwargs = dict(
             apiNo=api_no,
             name=name,
             operatorName=operator_name,
@@ -318,8 +319,10 @@ def create_well(
             qualityScore=0,
             qualityGrade="UNVALIDATED",
             ownerId=current_user.id,
-            organizationId=getattr(current_user, "organizationId", None),
         )
+        if is_org_schema_ready():
+            well_kwargs["organizationId"] = safe_user_org_id(current_user)
+        well = Well(**well_kwargs)
         db.add(well)
         db.flush()
 

@@ -76,7 +76,8 @@ def commit_las_file_transaction(
         fld.country = country
 
     # Upsert Well scoped to current user or their Company Workspace
-    user_org_id = getattr(user, "organizationId", None)
+    from backend.app.core.tenancy import is_org_schema_ready, safe_user_org_id
+    user_org_id = safe_user_org_id(user)
     if user_org_id:
         well = (
             db.query(Well)
@@ -104,11 +105,11 @@ def commit_las_file_transaction(
         well.qualityGrade = qa.qualityGrade
         well.status = "ACTIVE"
         well.ownerId = well.ownerId or user.id
-        if user_org_id and not well.organizationId:
+        if user_org_id and is_org_schema_ready() and not getattr(well, "organizationId", None):
             well.organizationId = user_org_id
         well.updatedAt = now
     else:
-        well = Well(
+        well_kwargs = dict(
             apiNo=api_no,
             name=well_name,
             operatorName=operator_name,
@@ -123,8 +124,10 @@ def commit_las_file_transaction(
             qualityGrade=qa.qualityGrade,
             status="ACTIVE",
             ownerId=user.id,
-            organizationId=user_org_id,
         )
+        if is_org_schema_ready():
+            well_kwargs["organizationId"] = user_org_id
+        well = Well(**well_kwargs)
         db.add(well)
         db.flush()
 

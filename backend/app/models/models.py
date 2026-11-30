@@ -76,8 +76,8 @@ class User(Base):
     passwordHash = Column(String, nullable=False)
     role = Column(String, default="USER", nullable=False)
     department = Column(String, default="Subsurface Analytics", nullable=True)
-    organizationId = Column(String, ForeignKey("Organization.id", ondelete="SET NULL"), nullable=True, index=True)
-    orgRole = Column(String(30), default="MEMBER", nullable=True)  # "ORG_ADMIN" | "MEMBER"
+    organizationId = deferred(Column(String, ForeignKey("Organization.id", ondelete="SET NULL"), nullable=True, index=True))
+    orgRole = deferred(Column(String(30), default="MEMBER", nullable=True))  # "ORG_ADMIN" | "MEMBER"
 
     @property
     def normalized_role(self) -> str:
@@ -151,7 +151,7 @@ class Well(Base):
     qualityScore = Column(Integer, default=0, nullable=False)
     qualityGrade = Column(String, default="UNKNOWN", nullable=False)
     ownerId = Column(String, ForeignKey("User.id", ondelete="CASCADE"), nullable=True, index=True)
-    organizationId = Column(String, ForeignKey("Organization.id", ondelete="SET NULL"), nullable=True, index=True)
+    organizationId = deferred(Column(String, ForeignKey("Organization.id", ondelete="SET NULL"), nullable=True, index=True))
 
     createdAt = Column(DateTime, default=now_utc, nullable=False)
     updatedAt = Column(DateTime, default=now_utc, onupdate=now_utc, nullable=False)
@@ -324,7 +324,7 @@ class CustomAlias(Base):
     addedAt = Column(DateTime, default=now_utc, nullable=False)
     userId = Column(String, ForeignKey("User.id", ondelete="CASCADE"), nullable=False, index=True)
     userEmail = Column(String, nullable=True, index=True)
-    organizationId = Column(String, ForeignKey("Organization.id", ondelete="SET NULL"), nullable=True, index=True)
+    organizationId = deferred(Column(String, ForeignKey("Organization.id", ondelete="SET NULL"), nullable=True, index=True))
 
     createdAt = Column(DateTime, default=now_utc, nullable=False)
     updatedAt = Column(DateTime, default=now_utc, onupdate=now_utc, nullable=False)
@@ -413,7 +413,7 @@ class ClientInvite(Base):
     expiresAt = Column(DateTime, nullable=False)
     acceptedAt = Column(DateTime, nullable=True)
     createdById = Column(String, ForeignKey("User.id", ondelete="SET NULL"), nullable=True, index=True)
-    organizationId = Column(String, ForeignKey("Organization.id", ondelete="SET NULL"), nullable=True, index=True)
+    organizationId = deferred(Column(String, ForeignKey("Organization.id", ondelete="SET NULL"), nullable=True, index=True))
     leadId = Column(String, nullable=True)
     notes = Column(Text, nullable=True)
 

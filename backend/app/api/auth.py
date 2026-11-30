@@ -17,7 +17,12 @@ from backend.app.core.security import (
     normalize_role,
 )
 from backend.app.models.models import User, ActivityLog, ClientInvite, Organization
-from backend.app.core.tenancy import get_or_create_organization
+from backend.app.core.tenancy import (
+    get_or_create_organization,
+    is_org_schema_ready,
+    safe_user_org_id,
+    safe_user_org_role,
+)
 from backend.app.schemas.auth import (
     LoginRequest,
     RegisterRequest,
@@ -33,16 +38,23 @@ from backend.app.core.rate_limit import RateLimitDependency
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 def _format_user(user: User) -> dict:
-    org_obj = getattr(user, "organization", None)
+    org_id = safe_user_org_id(user)
+    org_name = None
+    if org_id and is_org_schema_ready():
+        try:
+            org_obj = getattr(user, "organization", None)
+            org_name = org_obj.name if org_obj else None
+        except Exception:
+            org_name = None
     return {
         "id": user.id,
         "name": user.name,
         "email": user.email,
         "role": normalize_role(user.role),
         "department": user.department or "",
-        "organizationId": getattr(user, "organizationId", None),
-        "organizationName": org_obj.name if org_obj else None,
-        "orgRole": getattr(user, "orgRole", None) or ("ORG_ADMIN" if org_obj and normalize_role(user.role) == "ADMIN" else "MEMBER"),
+        "organizationId": org_id,
+        "organizationName": org_name,
+        "orgRole": safe_user_org_role(user),
         "avatarUrl": getattr(user, "avatarUrl", None) or "",
         "tier": user.tier or "FREE",
         "freeChecksUsed": user.freeChecksUsed or 0,
@@ -243,7 +255,7 @@ def register(req: RegisterRequest, response: Response, request: Request, db: Ses
 
     org_id = None
     org_role = "MEMBER"
-    if invite:
+    if invite and is_org_schema_ready():
         org = None
         if getattr(invite, "organizationId", None):
             org = db.query(Organization).filter(Organization.id == invite.organizationId).first()
@@ -260,19 +272,21 @@ def register(req: RegisterRequest, response: Response, request: Request, db: Ses
             existing_members = db.query(User).filter(User.organizationId == org.id).count()
             org_role = "ORG_ADMIN" if existing_members == 0 else "MEMBER"
 
-    new_user = User(
+    new_user_kwargs = dict(
         name=safe_name,
         email=safe_email,
         passwordHash=hash_password(req.password),
         role=safe_role,
         department=invite.company if invite else None,
-        organizationId=org_id,
-        orgRole=org_role,
         tier=invite.planTier if invite else "FREE",
         ndaAcceptedAt=now,
         isEmailVerified=is_verified,
         emailVerifiedAt=now if is_verified else None,
     )
+    if is_org_schema_ready():
+        new_user_kwargs["organizationId"] = org_id
+        new_user_kwargs["orgRole"] = org_role
+    new_user = User(**new_user_kwargs)
     db.add(new_user)
     if invite:
         invite.status = "ACCEPTED"

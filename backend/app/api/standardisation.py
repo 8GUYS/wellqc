@@ -8,7 +8,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from backend.app.core.database import get_db
 from backend.app.core.dependencies import get_current_user_optional
-from backend.app.core.tenancy import alias_access_filter
+from backend.app.core.tenancy import alias_access_filter, is_org_schema_ready, safe_user_org_id
 from backend.app.models.models import CustomAlias, User
 from backend.app.schemas.standardisation import (
     AliasCreateRequest,
@@ -106,7 +106,7 @@ def create_alias(
     user_email = current_user.email if current_user else ""
 
     now = datetime.now(timezone.utc)
-    new_entry = CustomAlias(
+    alias_kwargs = dict(
         id=f"alias_{int(now.timestamp() * 1000)}_{uuid.uuid4().hex[:6]}",
         alias=clean_alias,
         standardMnemonic=clean_curve,
@@ -114,8 +114,10 @@ def create_alias(
         addedAt=now,
         userId=user_id,
         userEmail=user_email,
-        organizationId=getattr(current_user, "organizationId", None) if current_user else None,
     )
+    if is_org_schema_ready():
+        alias_kwargs["organizationId"] = safe_user_org_id(current_user)
+    new_entry = CustomAlias(**alias_kwargs)
     db.add(new_entry)
     try:
         db.commit()

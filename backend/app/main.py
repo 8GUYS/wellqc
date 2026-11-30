@@ -24,6 +24,7 @@ from backend.app.api import (
     dashboard,
     las,
     leads,
+    organization,
     payments,
     qa_engine,
     standardisation,
@@ -137,6 +138,37 @@ async def lifespan(app: FastAPI):
                 conn.execute(text('CREATE UNIQUE INDEX IF NOT EXISTS "ClientInvite_token_key" ON "ClientInvite"("token");'))
                 conn.execute(text('CREATE INDEX IF NOT EXISTS "ClientInvite_email_idx" ON "ClientInvite"("email");'))
                 conn.execute(text('CREATE INDEX IF NOT EXISTS "ClientInvite_status_idx" ON "ClientInvite"("status");'))
+
+            # Company Workspaces (Organization Multi-Tenancy)
+            has_org = conn.execute(text(
+                """select to_regclass('public."Organization"') is not null""")).scalar()
+            if not has_org:
+                conn.execute(text('''
+                    CREATE TABLE IF NOT EXISTS "Organization" (
+                        "id" TEXT NOT NULL PRIMARY KEY,
+                        "name" VARCHAR(150) NOT NULL UNIQUE,
+                        "slug" VARCHAR(150) NOT NULL UNIQUE,
+                        "planTier" VARCHAR(50) NOT NULL DEFAULT 'PRO',
+                        "maxSeats" INTEGER NOT NULL DEFAULT 10,
+                        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    );
+                '''))
+                conn.execute(text('CREATE UNIQUE INDEX IF NOT EXISTS "Organization_name_key" ON "Organization"("name");'))
+                conn.execute(text('CREATE UNIQUE INDEX IF NOT EXISTS "Organization_slug_key" ON "Organization"("slug");'))
+
+            conn.execute(text('ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "organizationId" TEXT REFERENCES "Organization"("id") ON DELETE SET NULL;'))
+            conn.execute(text('ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "orgRole" VARCHAR(30) DEFAULT \'MEMBER\';'))
+            conn.execute(text('CREATE INDEX IF NOT EXISTS "User_organizationId_idx" ON "User"("organizationId");'))
+
+            conn.execute(text('ALTER TABLE "Well" ADD COLUMN IF NOT EXISTS "organizationId" TEXT REFERENCES "Organization"("id") ON DELETE SET NULL;'))
+            conn.execute(text('CREATE INDEX IF NOT EXISTS "Well_organizationId_idx" ON "Well"("organizationId");'))
+
+            conn.execute(text('ALTER TABLE "CustomAlias" ADD COLUMN IF NOT EXISTS "organizationId" TEXT REFERENCES "Organization"("id") ON DELETE SET NULL;'))
+            conn.execute(text('CREATE INDEX IF NOT EXISTS "CustomAlias_organizationId_idx" ON "CustomAlias"("organizationId");'))
+
+            conn.execute(text('ALTER TABLE "ClientInvite" ADD COLUMN IF NOT EXISTS "organizationId" TEXT REFERENCES "Organization"("id") ON DELETE SET NULL;'))
+            conn.execute(text('CREATE INDEX IF NOT EXISTS "ClientInvite_organizationId_idx" ON "ClientInvite"("organizationId");'))
 
         logger.info("Database schema compatibility check completed successfully.")
     except Exception as e:
@@ -350,6 +382,7 @@ app.include_router(qa_engine.router)      # /api/qa-engine: QA Engine rules and 
 app.include_router(user.router)           # /api/user: User profile, settings, API tokens
 app.include_router(admin.router)          # /api/admin: Tenant administration & user management
 app.include_router(payments.router)       # /api/payments: Paystack checkout, webhook, plans catalog
+app.include_router(organization.router)   # /api/organization: Company Workspaces & team sharing
 app.include_router(leads.router)          # /api/leads: Public enterprise demo & contact lead capture
 
 # ---------------------------------------------------------------------------

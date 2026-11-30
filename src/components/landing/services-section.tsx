@@ -1,6 +1,6 @@
 import {
   Activity,
-  BarChart3,
+  Box,
   FileCheck,
   FileSpreadsheet,
   Sliders,
@@ -65,12 +65,12 @@ export function ServicesSection() {
               </div>
               <h3 className="text-lg font-bold text-wellqc-text mb-2">2. Repair &amp; Impute</h3>
               <p className="text-wellqc-muted text-sm leading-relaxed mb-4">
-                Automated petrophysical remediation with 2-point neighbour despiking, physical boundary bounding, and machine learning gap imputation (KNN, Spline, Multi-Linear) with cross-validated RMSE.
+                Automated petrophysical remediation with 2-point neighbour despiking, physical boundary bounding, and ML gap imputation (KNN, Spline) paired with a live side-by-side 3D borehole cleaning preview.
               </p>
             </div>
             <div className="pt-3 border-t border-slate-200/60 dark:border-slate-800/60 text-xs font-medium text-cyan-600 dark:text-cyan-400 flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Deterministic SPE Physical Guardrails</span>
+              <span>Real-Time Before/After 3D Verification</span>
             </div>
           </StaggerItem>
 
@@ -118,25 +118,25 @@ export function ServicesSection() {
             </div>
           </StaggerItem>
 
-          {/* Pillar 5: Interactive Multi-Track Workstation */}
-          <StaggerItem direction="up" distance={28} className="bg-wellqc-card rounded-2xl border border-wellqc-border p-6 shadow-sm hover:shadow-md hover:border-emerald-500/50 transition-all group flex flex-col justify-between">
+          {/* Pillar 5: 3D Borehole & Multi-Track Workstation */}
+          <StaggerItem direction="up" distance={28} className="bg-wellqc-card rounded-2xl border border-wellqc-border p-6 shadow-sm hover:shadow-md hover:border-cyan-500/50 transition-all group flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between mb-5">
                 <div className="w-12 h-12 rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center group-hover:scale-110 transition-transform">
-                  <BarChart3 className="w-6 h-6" />
+                  <Box className="w-6 h-6" />
                 </div>
                 <span className="text-[11px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-blue-500/10 text-blue-500 border border-blue-500/20">
-                  Visualization
+                  2D + 3D Engine
                 </span>
               </div>
-              <h3 className="text-lg font-bold text-wellqc-text mb-2">Interactive Multi-Track Viewer</h3>
+              <h3 className="text-lg font-bold text-wellqc-text mb-2">3D Borehole &amp; Wireline Viewer</h3>
               <p className="text-wellqc-muted text-sm leading-relaxed mb-4">
-                Calibrated log display with API standard track scales (GR 0–150 GAPI, NPHI-RHOB overlays, Resistivity logarithmic decades), real-time zoom, depth pan, and visual anomaly highlight banners.
+                360° WebGL borehole cylinder with Caliper washout mesh, radial GR/RT Petrel log ribbons, live 3D hover inspection for sand, shale, water &amp; pay zones, exact depth horizon monitoring, and calibrated 2D wireline tracks.
               </p>
             </div>
             <div className="pt-3 border-t border-slate-200/60 dark:border-slate-800/60 text-xs font-medium text-blue-600 dark:text-blue-400 flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5" />
-              <span>High-Performance Responsive SVG Engine</span>
+              <span>GPU-Accelerated WebGL 3D &amp; API Scales</span>
             </div>
           </StaggerItem>
 

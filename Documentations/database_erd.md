@@ -8,6 +8,11 @@ This document details the complete relational architecture of the WellQC platfor
 
 ```mermaid
 erDiagram
+    ORGANIZATION ||--o{ USER : "contains members (1:N via organizationId)"
+    ORGANIZATION ||--o{ WELL : "shares assets (1:N via organizationId)"
+    ORGANIZATION ||--o{ CUSTOM_ALIAS : "shares dictionary (1:N via organizationId)"
+    ORGANIZATION ||--o{ CLIENT_INVITE : "issues team invites (1:N via organizationId)"
+
     USER ||--o{ WELL : "owns (1:N via ownerId)"
     USER ||--o{ LAS_FILE : "uploads (1:N via uploadedById)"
     USER ||--o{ LAS_FILE : "owns (1:N via ownerId)"
@@ -34,6 +39,16 @@ erDiagram
     QUALITY_REPORT ||--o{ ANOMALY : "flags (1:N via qualityReportId)"
     CURVE ||--o{ ANOMALY : "associated with (1:N via curveId)"
 
+    ORGANIZATION {
+        string id PK "uuid"
+        string name UK "Company / Operator workspace name"
+        string slug UK "Normalized lowercase identifier"
+        string planTier "PRO or ENTERPRISE"
+        int maxSeats "Authorized workspace seat cap"
+        datetime createdAt
+        datetime updatedAt
+    }
+
     CUSTOM_ALIAS {
         string id PK
         string alias
@@ -42,6 +57,7 @@ erDiagram
         datetime addedAt
         string userId FK
         string userEmail
+        string organizationId FK "references ORGANIZATION(id) [SET NULL]"
         datetime createdAt
         datetime updatedAt
     }
@@ -70,6 +86,8 @@ erDiagram
         string passwordHash
         string role
         string department
+        string organizationId FK "references ORGANIZATION(id) [SET NULL]"
+        string orgRole "ORG_ADMIN or MEMBER"
         string avatarUrl
         datetime ndaAcceptedAt
         boolean isEmailVerified
@@ -110,6 +128,7 @@ erDiagram
         datetime expiresAt "Invitation expiration timestamp"
         datetime acceptedAt "Account activation timestamp"
         string createdById FK "references USER(id) [SET NULL]"
+        string organizationId FK "references ORGANIZATION(id) [SET NULL]"
         string leadId "Optional originating demo lead ID"
         string notes "Admin onboarding notes"
         datetime createdAt
@@ -164,6 +183,7 @@ erDiagram
         int qualityScore
         string qualityGrade
         string ownerId FK "references USER(id) [SET NULL]"
+        string organizationId FK "references ORGANIZATION(id) [SET NULL]"
         datetime createdAt
         datetime updatedAt
     }

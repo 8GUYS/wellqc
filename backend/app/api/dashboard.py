@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session, selectinload
 from sqlalchemy import func, or_, desc
 from backend.app.core.database import get_db
 from backend.app.core.dependencies import get_current_user
+from backend.app.core.tenancy import well_access_filter
 from backend.app.models.models import (
     ActivityLog,
     Anomaly,
@@ -65,15 +66,14 @@ def get_dashboard(
         start_of_today = datetime(now.year, now.month, now.day, tzinfo=timezone.utc)
         seven_days_ago = start_of_today - timedelta(days=6)
 
-        all_user_wells = (
-            db.query(Well)
-            .options(
-                selectinload(Well.lasFiles),
-                selectinload(Well.reports).selectinload(QualityReport.anomalies),
-            )
-            .filter(Well.ownerId == current_user.id)
-            .all()
+        well_query = db.query(Well).options(
+            selectinload(Well.lasFiles),
+            selectinload(Well.reports).selectinload(QualityReport.anomalies),
         )
+        access_expr = well_access_filter(current_user)
+        if access_expr is not None:
+            well_query = well_query.filter(access_expr)
+        all_user_wells = well_query.all()
 
         committed_wells = [w for w in all_user_wells if len(w.lasFiles) > 0]
         flagged_wells = [

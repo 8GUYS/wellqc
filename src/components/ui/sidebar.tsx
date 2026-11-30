@@ -103,6 +103,24 @@ export function Sidebar({ currentRole, mobileOpen = false, onCloseMobileNav }: S
 
   const isFreeTier = userProfile.tier === "FREE" && (currentRole || userProfile.role) !== "ADMIN";
 
+  // Prevent background page scrolling and support Escape key when mobile drawer is open
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCloseMobileNav?.();
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleKey);
+    };
+  }, [mobileOpen, onCloseMobileNav]);
+
+  // Never render the mobile drawer in desktop icon-rail collapsed mode
+  const isCollapsed = mobileOpen ? false : collapsed;
+
   // Structured Categorized Navigation Sections
   const navSections: NavSection[] = [
     {
@@ -155,12 +173,12 @@ export function Sidebar({ currentRole, mobileOpen = false, onCloseMobileNav }: S
 
   const sidebarContent = (
     <aside
-      className={`${collapsed ? "w-16" : "w-64"
+      className={`${isCollapsed ? "w-16" : "w-64"
         } transition-[width] duration-300 ease-in-out bg-wellqc-panel border-r border-wellqc-border flex flex-col h-full select-none text-slate-300 relative shadow-xl`}
     >
       {/* Brand & Workstation Header */}
       <div
-        className={`h-14 border-b border-wellqc-border flex items-center justify-between bg-slate-950/40 backdrop-blur-md ${collapsed ? "px-2 justify-center" : "px-4"
+        className={`h-14 border-b border-wellqc-border flex items-center justify-between bg-slate-950/40 backdrop-blur-md ${isCollapsed ? "px-2 justify-center" : "px-4"
           }`}
       >
         <Link
@@ -173,7 +191,7 @@ export function Sidebar({ currentRole, mobileOpen = false, onCloseMobileNav }: S
             <WellQCIcon size={22} />
           </div>
 
-          {!collapsed && (
+          {!isCollapsed && (
             <div className="flex flex-col">
               <div className="flex items-baseline space-x-1.5">
                 <span className="text-base font-black tracking-tight text-white font-mono">
@@ -223,10 +241,10 @@ export function Sidebar({ currentRole, mobileOpen = false, onCloseMobileNav }: S
       </div> */}
 
       {/* Dynamic Categorized Navigation Sections */}
-      <nav className={`flex-1 ${collapsed ? "px-1.5" : "px-3"} py-3 space-y-4 overflow-y-auto custom-scrollbar`}>
+      <nav className={`flex-1 ${isCollapsed ? "px-1.5" : "px-3"} py-3 space-y-4 overflow-y-auto custom-scrollbar`}>
         {navSections.map((section) => (
           <div key={section.title} className="space-y-1">
-            {!collapsed && (
+            {!isCollapsed && (
               <div className="px-2.5 pb-1 text-[10px] font-mono uppercase tracking-widest text-slate-500 dark:text-slate-400 font-bold">
                 {section.title}
               </div>
@@ -244,8 +262,8 @@ export function Sidebar({ currentRole, mobileOpen = false, onCloseMobileNav }: S
                     key={item.href}
                     href={item.href}
                     onClick={onCloseMobileNav}
-                    title={collapsed ? item.label : undefined}
-                    className={`group flex items-center rounded-xl text-xs font-medium transition-all duration-200 ${collapsed ? "justify-center h-10 w-full" : "justify-between px-3 py-2"
+                    title={isCollapsed ? item.label : undefined}
+                    className={`group flex items-center rounded-xl text-xs font-medium transition-all duration-200 ${isCollapsed ? "justify-center h-10 w-full" : "justify-between px-3 py-2.5 md:py-2"
                       } ${isActive
                         ? "bg-cyan-500/15 text-cyan-300 dark:text-cyan-200 font-semibold shadow-sm border border-cyan-500/30"
                         : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/50 hover:translate-x-1"
@@ -263,10 +281,10 @@ export function Sidebar({ currentRole, mobileOpen = false, onCloseMobileNav }: S
                           <span className="absolute -top-1 -right-1 w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
                         )}
                       </div>
-                      {!collapsed && <span className="truncate">{item.label}</span>}
+                      {!isCollapsed && <span className="truncate">{item.label}</span>}
                     </div>
 
-                    {!collapsed && (
+                    {!isCollapsed && (
                       <div className="flex items-center space-x-1.5">
                         {item.badge && (
                           <span
@@ -311,7 +329,7 @@ export function Sidebar({ currentRole, mobileOpen = false, onCloseMobileNav }: S
 
       {/* User Profile Card & Telemetry Footer with Theme Switcher Icon */}
       <div className="p-2.5 border-t border-wellqc-border bg-slate-950/60">
-        {collapsed ? (
+        {isCollapsed ? (
           <div className="flex flex-col items-center space-y-2.5">
             <Link
               href="/profile"

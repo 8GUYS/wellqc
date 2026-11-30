@@ -216,7 +216,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
       <div className="w-full max-w-5xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden grid grid-cols-1 md:grid-cols-12 relative z-10">
 
         {/* ── LEFT PANE: BRANDING & PRODUCT INTELLIGENCE (DARK PETROL NAVY) ── */}
-        <div className="md:col-span-6 bg-[#0f2137] text-white p-8 sm:p-12 flex flex-col justify-between relative overflow-hidden">
+        <div className="dark-surface md:col-span-6 bg-[#0f2137] text-white p-8 sm:p-12 flex flex-col justify-between relative overflow-hidden">
           {/* Subtle geometric light accent */}
           <div className="absolute top-0 right-0 w-80 h-80 bg-cyan-500/10 rounded-full blur-[90px] pointer-events-none" />
 
@@ -228,9 +228,6 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
               </div>
               <div className="flex items-center gap-1.5">
                 <span className="font-extrabold text-white text-xl tracking-tight">WellQC<span className="text-emerald-400 font-extrabold">+</span></span>
-                <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-500/30 text-cyan-300 uppercase">
-                  AI
-                </span>
               </div>
             </Link>
 
@@ -593,7 +590,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
                 <button
                   type="submit"
                   disabled={saving}
-                  className="w-full mt-2 py-3 px-4 rounded-xl bg-[#0f2137] hover:bg-[#0c1c2e] dark:bg-purple-600 dark:hover:bg-purple-500 text-white font-semibold text-sm shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 active:scale-[0.99] cursor-pointer disabled:opacity-60"
+                  className="dark-surface w-full mt-2 py-3 px-4 rounded-xl bg-[#0f2137] hover:bg-[#0c1c2e] dark:bg-purple-600 dark:hover:bg-purple-500 text-white font-semibold text-sm shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 active:scale-[0.99] cursor-pointer disabled:opacity-60"
                 >
                   {saving && <LoaderCircle className="w-4 h-4 animate-spin" />}
                   <span>{isRegister ? "Activate Workstation Account" : "Sign in"}</span>

@@ -40,6 +40,28 @@ def now_utc() -> datetime:
     """Return timezone-aware current UTC datetime."""
     return datetime.now(timezone.utc)
 
+class Organization(Base):
+    """
+    Company Workspace (Organization Multi-Tenancy).
+    Groups invited engineers from the same petroleum operating company so they
+    can share wells, LAS logs, QA audits, and custom mnemonic alias dictionaries.
+    """
+    __tablename__ = "Organization"
+
+    id = Column(String, primary_key=True, default=gen_uuid)
+    name = Column(String(150), unique=True, nullable=False, index=True)
+    slug = Column(String(150), unique=True, nullable=False, index=True)
+    planTier = Column(String(50), default="PRO", nullable=False)
+    maxSeats = Column(Integer, default=10, nullable=False)
+    createdAt = Column(DateTime, default=now_utc, nullable=False)
+    updatedAt = Column(DateTime, default=now_utc, onupdate=now_utc, nullable=False)
+
+    members = relationship("User", back_populates="organization", foreign_keys="[User.organizationId]")
+    wells = relationship("Well", back_populates="organization", foreign_keys="[Well.organizationId]")
+    customAliases = relationship("CustomAlias", back_populates="organization", foreign_keys="[CustomAlias.organizationId]")
+    invites = relationship("ClientInvite", back_populates="organization", foreign_keys="[ClientInvite.organizationId]")
+
+
 class User(Base):
     """
     User Account Model.
@@ -54,6 +76,8 @@ class User(Base):
     passwordHash = Column(String, nullable=False)
     role = Column(String, default="USER", nullable=False)
     department = Column(String, default="Subsurface Analytics", nullable=True)
+    organizationId = Column(String, ForeignKey("Organization.id", ondelete="SET NULL"), nullable=True, index=True)
+    orgRole = Column(String(30), default="MEMBER", nullable=True)  # "ORG_ADMIN" | "MEMBER"
 
     @property
     def normalized_role(self) -> str:
@@ -73,6 +97,7 @@ class User(Base):
     createdAt = Column(DateTime, default=now_utc, nullable=False)
     updatedAt = Column(DateTime, default=now_utc, onupdate=now_utc, nullable=False)
 
+    organization = relationship("Organization", back_populates="members", foreign_keys=[organizationId])
     wells = relationship("Well", back_populates="owner", foreign_keys="[Well.ownerId]", passive_deletes=True)
     lasFiles = relationship("LASFile", back_populates="uploadedBy", foreign_keys="[LASFile.uploadedById]", passive_deletes=True)
     activityLogs = relationship("ActivityLog", back_populates="user", passive_deletes=True)
@@ -126,11 +151,13 @@ class Well(Base):
     qualityScore = Column(Integer, default=0, nullable=False)
     qualityGrade = Column(String, default="UNKNOWN", nullable=False)
     ownerId = Column(String, ForeignKey("User.id", ondelete="CASCADE"), nullable=True, index=True)
+    organizationId = Column(String, ForeignKey("Organization.id", ondelete="SET NULL"), nullable=True, index=True)
 
     createdAt = Column(DateTime, default=now_utc, nullable=False)
     updatedAt = Column(DateTime, default=now_utc, onupdate=now_utc, nullable=False)
 
     owner = relationship("User", back_populates="wells", foreign_keys=[ownerId])
+    organization = relationship("Organization", back_populates="wells", foreign_keys=[organizationId])
     field = relationship("Field", back_populates="wells")
     operator = relationship("Operator", back_populates="wells")
     lasFiles = relationship("LASFile", back_populates="well", cascade="all, delete-orphan")
@@ -297,11 +324,13 @@ class CustomAlias(Base):
     addedAt = Column(DateTime, default=now_utc, nullable=False)
     userId = Column(String, ForeignKey("User.id", ondelete="CASCADE"), nullable=False, index=True)
     userEmail = Column(String, nullable=True, index=True)
+    organizationId = Column(String, ForeignKey("Organization.id", ondelete="SET NULL"), nullable=True, index=True)
 
     createdAt = Column(DateTime, default=now_utc, nullable=False)
     updatedAt = Column(DateTime, default=now_utc, onupdate=now_utc, nullable=False)
 
     user = relationship("User", back_populates="customAliases")
+    organization = relationship("Organization", back_populates="customAliases", foreign_keys=[organizationId])
 
     __table_args__ = (
         UniqueConstraint("standardMnemonic", "alias", "userId", name="CustomAlias_standardMnemonic_alias_userId_key"),
@@ -384,6 +413,7 @@ class ClientInvite(Base):
     expiresAt = Column(DateTime, nullable=False)
     acceptedAt = Column(DateTime, nullable=True)
     createdById = Column(String, ForeignKey("User.id", ondelete="SET NULL"), nullable=True, index=True)
+    organizationId = Column(String, ForeignKey("Organization.id", ondelete="SET NULL"), nullable=True, index=True)
     leadId = Column(String, nullable=True)
     notes = Column(Text, nullable=True)
 
@@ -391,5 +421,6 @@ class ClientInvite(Base):
     updatedAt = Column(DateTime, default=now_utc, onupdate=now_utc, nullable=False)
 
     creator = relationship("User", foreign_keys=[createdById])
+    organization = relationship("Organization", back_populates="invites", foreign_keys=[organizationId])
 
 

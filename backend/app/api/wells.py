@@ -9,6 +9,7 @@ from sqlalchemy import desc, asc, or_
 from backend.app.core.database import get_db
 from backend.app.core.dependencies import get_current_user
 from backend.app.core.security import normalize_role
+from backend.app.core.tenancy import can_access_well, well_access_filter
 from backend.app.core.rate_limit import RateLimitDependency
 from backend.app.models.models import (
     ActivityLog,
@@ -206,7 +207,7 @@ def list_wells(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    cache_key = f"{current_user.id}:{normalize_role(current_user.role)}"
+    cache_key = f"{current_user.id}:{getattr(current_user, 'organizationId', None) or 'solo'}:{normalize_role(current_user.role)}"
     now = datetime.now(timezone.utc).timestamp()
     if cache_key in _wells_cache:
         cached_ts, cached_data = _wells_cache[cache_key]
@@ -234,14 +235,10 @@ def list_wells(
                 defer(QualityReport.recommendations),
             ),
         )
-        if normalize_role(current_user.role) == "ADMIN":
-            wells = query.order_by(desc(Well.updatedAt)).all()
-        else:
-            wells = (
-                query.filter(Well.ownerId == current_user.id)
-                .order_by(desc(Well.updatedAt))
-                .all()
-            )
+        access_expr = well_access_filter(current_user)
+        if access_expr is not None:
+            query = query.filter(access_expr)
+        wells = query.order_by(desc(Well.updatedAt)).all()
         result = {"wells": [_to_well_list_item(w) for w in wells]}
         _wells_cache[cache_key] = (now, result)
         return result
@@ -291,9 +288,7 @@ def create_well(
     well = db.query(Well).filter(Well.apiNo == api_no).first()
     now = datetime.now(timezone.utc)
     if well:
-        is_admin = (normalize_role(current_user.role) == "ADMIN")
-        is_owner = (well.ownerId == current_user.id)
-        if not is_admin and not is_owner:
+        if not can_access_well(current_user, well):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You do not have permission to modify a well asset owned by another user.",
@@ -306,6 +301,8 @@ def create_well(
         well.latitude = req.latitude or 0.0
         well.longitude = req.longitude or 0.0
         well.tdFt = req.tdFt or 0.0
+        if getattr(current_user, "organizationId", None) and not well.organizationId:
+            well.organizationId = current_user.organizationId
         well.updatedAt = now
     else:
         well = Well(
@@ -321,6 +318,7 @@ def create_well(
             qualityScore=0,
             qualityGrade="UNVALIDATED",
             ownerId=current_user.id,
+            organizationId=getattr(current_user, "organizationId", None),
         )
         db.add(well)
         db.flush()
@@ -457,19 +455,17 @@ def compare_wells_endpoint(
             detail=f"Offset comparison well '{offset_id}' not found.",
         )
 
-    # RBAC check: ADMIN or well owner
-    is_admin = (normalize_role(current_user.role) == "ADMIN")
-    if not is_admin:
-        if well_a.ownerId != current_user.id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Access denied: You do not own primary well '{well_a.name}'.",
-            )
-        if well_b.ownerId != current_user.id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Access denied: You do not own offset well '{well_b.name}'.",
-            )
+    # RBAC check: ADMIN, owner, or same Company Workspace
+    if not can_access_well(current_user, well_a):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied: You do not have access to primary well '{well_a.name}'.",
+        )
+    if not can_access_well(current_user, well_b):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied: You do not have access to offset well '{well_b.name}'.",
+        )
 
     matrix_a, _, _, unit_a = _extract_curves_matrix(well_a)
     matrix_b, _, _, unit_b = _extract_curves_matrix(well_b)
@@ -522,12 +518,11 @@ def get_well_formation_markers(
             detail=f"Well '{clean_id}' not found.",
         )
 
-    # Permission check: ADMIN or owner
-    is_admin = (normalize_role(current_user.role) == "ADMIN")
-    if not is_admin and well.ownerId != current_user.id:
+    # Permission check: ADMIN, owner, or same Company Workspace
+    if not can_access_well(current_user, well):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access restricted to well owner or administrators.",
+            detail="Access restricted to well owner, workspace teammates, or administrators.",
         )
 
     if well.formationMarkers:
@@ -596,12 +591,11 @@ def save_well_formation_markers(
             detail=f"Well '{clean_id}' not found.",
         )
 
-    # Permission check: ADMIN or owner
-    is_admin = (normalize_role(current_user.role) == "ADMIN")
-    if not is_admin and well.ownerId != current_user.id:
+    # Permission check: ADMIN, owner, or same Company Workspace
+    if not can_access_well(current_user, well):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access restricted to well owner or administrators.",
+            detail="Access restricted to well owner, workspace teammates, or administrators.",
         )
 
     # Replace existing markers with updated picks
@@ -683,13 +677,11 @@ def get_well_detail(
             detail=f"Well with ID, API number, or Name '{clean_id}' not found.",
         )
 
-    # Permission check: ADMIN or owner
-    is_admin = (normalize_role(current_user.role) == "ADMIN")
-    is_owner = (well.ownerId == current_user.id)
-    if not is_admin and not is_owner:
+    # Permission check: ADMIN, owner, or same Company Workspace
+    if not can_access_well(current_user, well):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access to this well is restricted to its owner or system administrators.",
+            detail="Access to this well is restricted to its owner, company workspace, or system administrators.",
         )
 
     # Sort LAS files by createdAt descending to always resolve the latest upload

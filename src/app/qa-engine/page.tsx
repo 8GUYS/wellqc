@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback, useSyncExternalStore } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { AppShell } from "@/components/layout/app-shell";
 import { CleanedLogViewer } from "@/components/well-log/cleaned-log-viewer";
 import {
@@ -44,8 +45,22 @@ import {
   ArrowRight,
   Database,
   Eye,
+  Box,
 } from "lucide-react";
 import { PaystackUpgradeModal } from "@/components/payments/paystack-upgrade-modal";
+
+const Borehole3DViewer = dynamic(
+  () => import("@/components/well-log/borehole-3d-viewer").then((mod) => mod.Borehole3DViewer),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="min-h-[420px] bg-wellqc-card border border-wellqc-border rounded-2xl flex flex-col items-center justify-center space-y-3 font-mono text-xs text-slate-400">
+        <div className="w-7 h-7 rounded-full border-2 border-cyan-400 border-t-transparent animate-spin" />
+        <span>Loading Live 3D Borehole Companion...</span>
+      </div>
+    ),
+  }
+);
 
 // The four problems dealt with on the Quality Engine page
 export type TargetProblemType =
@@ -468,6 +483,12 @@ export default function QAEngineWorkspace() {
   const [repairResult, setRepairResult] = useState<QARepairResponse | null>(null);
   const [errorMessage, setErrorMessage] = useState<string>("");
   const [copiedCertId, setCopiedCertId] = useState<boolean>(false);
+
+  // Live 3D Borehole Companion State (reflects cleaning fixes in real time)
+  const [show3DCompanion, setShow3DCompanion] = useState<boolean>(true);
+  const [view3DMode, setView3DMode] = useState<"AUTO" | "RAW" | "CLEANED">("AUTO");
+  const [focused3DDepth, setFocused3DDepth] = useState<number | null>(null);
+  const [highlightedAnomalyId, setHighlightedAnomalyId] = useState<string | null>(null);
   const [reportExported, setReportExported] = useState<boolean>(false);
   const [isUploadingToDb, setIsUploadingToDb] = useState<boolean>(false);
   const [uploadSuccessWell, setUploadSuccessWell] = useState<{ id: string; name: string; qualityScore?: number } | null>(null);
@@ -1308,6 +1329,53 @@ export default function QAEngineWorkspace() {
   const currentScore = hasSelectedWell && qaResult?.overallScore !== undefined ? qaResult.overallScore : null;
   const currentGrade = hasSelectedWell && qaResult?.qualityGrade ? qaResult.qualityGrade : null;
 
+  // Live 3D Borehole dataset — automatically switches to cleaned curves & remaining anomalies after repair
+  const live3DState = useMemo(() => {
+    const hasCleaned = Boolean(repairResult?.cleanedLas?.data?.depth?.length);
+    const showingCleaned = hasCleaned && view3DMode !== "RAW";
+    const activeLas = showingCleaned ? repairResult!.cleanedLas : rawLas;
+
+    const curvesData = {
+      depth: activeLas?.data?.depth || [],
+      curves: activeLas?.data?.curves || {},
+    };
+
+    const allRawAnoms = (qaResult?.anomalies || []).map((a) => ({
+      id: a.id,
+      depthStart: a.depthStart,
+      depthEnd: a.depthEnd ?? a.depthStart,
+      curveMnemonic: a.curveMnemonic || "WELL",
+      anomalyType: a.anomalyType || "ANOMALY",
+      severity: a.severity || "WARNING",
+      description: a.description || "",
+    }));
+
+    let activeAnomalies = allRawAnoms;
+    if (showingCleaned) {
+      // Remove anomalies that were approved and cleaned so their 3D halo rings vanish live
+      activeAnomalies = (qaResult?.anomalies || [])
+        .filter((a) => !a.id || decisions[a.id]?.status !== "APPROVED")
+        .map((a) => ({
+          id: a.id,
+          depthStart: a.depthStart,
+          depthEnd: a.depthEnd ?? a.depthStart,
+          curveMnemonic: a.curveMnemonic || "WELL",
+          anomalyType: a.anomalyType || "ANOMALY",
+          severity: a.severity || "WARNING",
+          description: a.description || "",
+        }));
+    }
+
+    return {
+      hasCleaned,
+      showingCleaned,
+      curvesData,
+      anomalies: activeAnomalies,
+      startDepth: activeLas?.wellInfo?.startDepth ?? curvesData.depth[0] ?? 0,
+      stopDepth: activeLas?.wellInfo?.stopDepth ?? curvesData.depth[curvesData.depth.length - 1] ?? 1000,
+    };
+  }, [rawLas, repairResult, view3DMode, qaResult, decisions]);
+
   if (isVerifyingTier) {
     return (
       <AppShell>
@@ -1616,15 +1684,43 @@ export default function QAEngineWorkspace() {
           </div>
         </section>
 
-        {/* ─── SECTION 2: Review and approve fixes ─────────────────────────── */}
-        <section className="bg-wellqc-panel border border-wellqc-border rounded-2xl p-5 space-y-4">
-          <div className="border-b border-wellqc-border/60 pb-3">
-            <h2 className="text-base font-bold text-white font-mono tracking-tight flex items-center gap-2">
-              <span>Section 2: Review and approve fixes</span>
-            </h2>
-            <p className="text-xs text-wellqc-muted font-mono mt-0.5">
-              Nothing is fixed automatically. Review every detected problem, pick your preferred repair method, or reject it.
-            </p>
+        {/* ─── SECTION 2: Review and approve fixes + Live 3D Borehole Companion ─── */}
+        <div
+          className={
+            hasSelectedWell && show3DCompanion
+              ? "grid grid-cols-1 lg:grid-cols-12 gap-5 items-start"
+              : "space-y-5"
+          }
+        >
+        <section
+          className={`${
+            hasSelectedWell && show3DCompanion ? "lg:col-span-7" : ""
+          } bg-wellqc-panel border border-wellqc-border rounded-2xl p-3.5 sm:p-5 space-y-4`}
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-wellqc-border/60 pb-3">
+            <div>
+              <h2 className="text-base font-bold text-white font-mono tracking-tight flex items-center gap-2">
+                <span>Section 2: Review and approve fixes</span>
+              </h2>
+              <p className="text-xs text-wellqc-muted font-mono mt-0.5">
+                Nothing is fixed automatically. Review every detected problem, pick your preferred repair method, or reject it.
+              </p>
+            </div>
+            {hasSelectedWell && (
+              <button
+                type="button"
+                onClick={() => setShow3DCompanion((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-mono font-bold border transition-all shrink-0 ${
+                  show3DCompanion
+                    ? "bg-cyan-500/15 border-cyan-500/40 text-cyan-300"
+                    : "bg-wellqc-dark border-wellqc-border text-slate-400 hover:text-white"
+                }`}
+                title="Toggle side-by-side Live 3D Borehole View"
+              >
+                <Box className="w-3.5 h-3.5" />
+                <span>{show3DCompanion ? "Hide 3D View" : "Show Live 3D View"}</span>
+              </button>
+            )}
           </div>
 
           {/* Four Count Boxes */}
@@ -1648,11 +1744,11 @@ export default function QAEngineWorkspace() {
           </div>
 
           {/* Filter Buttons */}
-          <div className="flex flex-wrap items-center gap-2 pt-1">
+          <div className="flex flex-nowrap sm:flex-wrap items-center gap-2 pt-1 overflow-x-auto no-scrollbar pb-1">
             <button
               type="button"
               onClick={() => setCategoryFilter("ALL")}
-              className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all border ${categoryFilter === "ALL"
+              className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all border whitespace-nowrap shrink-0 ${categoryFilter === "ALL"
                 ? "bg-cyan-500 text-slate-950 border-cyan-400"
                 : "bg-wellqc-dark text-slate-300 border-wellqc-border hover:border-slate-600"
                 }`}
@@ -1662,7 +1758,7 @@ export default function QAEngineWorkspace() {
             <button
               type="button"
               onClick={() => setCategoryFilter("DUPLICATE_DEPTH")}
-              className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all border ${categoryFilter === "DUPLICATE_DEPTH"
+              className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all border whitespace-nowrap shrink-0 ${categoryFilter === "DUPLICATE_DEPTH"
                 ? "bg-rose-500 text-white border-rose-400"
                 : "bg-wellqc-dark text-slate-300 border-wellqc-border hover:border-slate-600"
                 }`}
@@ -1672,7 +1768,7 @@ export default function QAEngineWorkspace() {
             <button
               type="button"
               onClick={() => setCategoryFilter("IMPOSSIBLE_VALUE")}
-              className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all border ${categoryFilter === "IMPOSSIBLE_VALUE"
+              className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all border whitespace-nowrap shrink-0 ${categoryFilter === "IMPOSSIBLE_VALUE"
                 ? "bg-amber-500 text-slate-950 border-amber-400"
                 : "bg-wellqc-dark text-slate-300 border-wellqc-border hover:border-slate-600"
                 }`}
@@ -1682,7 +1778,7 @@ export default function QAEngineWorkspace() {
             <button
               type="button"
               onClick={() => setCategoryFilter("NULL_CLUSTER")}
-              className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all border ${categoryFilter === "NULL_CLUSTER"
+              className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all border whitespace-nowrap shrink-0 ${categoryFilter === "NULL_CLUSTER"
                 ? "bg-purple-500 text-white border-purple-400"
                 : "bg-wellqc-dark text-slate-300 border-wellqc-border hover:border-slate-600"
                 }`}
@@ -1692,7 +1788,7 @@ export default function QAEngineWorkspace() {
             <button
               type="button"
               onClick={() => setCategoryFilter("EXTREME_SPIKE")}
-              className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all border ${categoryFilter === "EXTREME_SPIKE"
+              className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all border whitespace-nowrap shrink-0 ${categoryFilter === "EXTREME_SPIKE"
                 ? "bg-cyan-500 text-slate-950 border-cyan-400"
                 : "bg-wellqc-dark text-slate-300 border-wellqc-border hover:border-slate-600"
                 }`}
@@ -1778,18 +1874,23 @@ export default function QAEngineWorkspace() {
                 const isUnfillable = Boolean(unfillableReason);
                 const autoRec = gapRecommendations[a.id!];
 
+                const isHighlightedFrom3D = Boolean(a.id && highlightedAnomalyId === a.id);
+
                 return (
                   <div
                     key={a.id}
-                    className={`rounded-xl border transition-all ${isFadedOut
+                    id={a.id ? `qa-anom-row-${a.id}` : undefined}
+                    className={`rounded-xl border transition-all duration-300 ${isFadedOut
                       ? "opacity-30 pointer-events-none bg-wellqc-dark/30 border-wellqc-border/40"
-                      : decision?.status === "APPROVED"
-                        ? "bg-wellqc-dark/90 border-emerald-500/40"
-                        : decision?.status === "REJECTED"
-                          ? "bg-wellqc-dark/60 border-rose-500/40"
-                          : isUnfillable
-                            ? "bg-wellqc-dark/60 border-amber-500/30"
-                            : "bg-wellqc-dark/80 border-wellqc-border hover:border-slate-600"
+                      : isHighlightedFrom3D
+                        ? "bg-cyan-950/40 border-cyan-400 ring-2 ring-cyan-400/70 shadow-lg shadow-cyan-500/20"
+                        : decision?.status === "APPROVED"
+                          ? "bg-wellqc-dark/90 border-emerald-500/40"
+                          : decision?.status === "REJECTED"
+                            ? "bg-wellqc-dark/60 border-rose-500/40"
+                            : isUnfillable
+                              ? "bg-wellqc-dark/60 border-amber-500/30"
+                              : "bg-wellqc-dark/80 border-wellqc-border hover:border-slate-600"
                       }`}
                   >
                     <div className="p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -1840,10 +1941,28 @@ export default function QAEngineWorkspace() {
                               </span>
                             )}
 
-                            {/* Depth */}
-                            <span className="text-[11px] font-mono text-slate-400 ml-auto">
-                              Depth: {a.depthStart} - {a.depthEnd} {depthUnit}
-                            </span>
+                            {/* Highlighted from 3D indicator */}
+                            {isHighlightedFrom3D && (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase bg-cyan-500/25 text-cyan-200 border border-cyan-400/60 animate-pulse">
+                                Selected from 3D
+                              </span>
+                            )}
+
+                            {/* Depth — click to snap Live 3D Borehole Horizon straight to this anomaly */}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFocused3DDepth(a.depthStart);
+                                if (!show3DCompanion) setShow3DCompanion(true);
+                              }}
+                              className="text-[11px] font-mono text-slate-300 hover:text-cyan-300 ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-900/70 border border-slate-800 hover:border-cyan-500/40 transition-colors"
+                              title="Inspect this exact depth on the Live 3D Borehole"
+                            >
+                              <Box className="w-3 h-3 text-cyan-400 shrink-0" />
+                              <span>
+                                Depth: {a.depthStart} - {a.depthEnd} {depthUnit}
+                              </span>
+                            </button>
                           </div>
 
                           {/* Plain sentence saying what is wrong */}
@@ -2099,6 +2218,107 @@ export default function QAEngineWorkspace() {
             </div>
           </div>
         </section>
+
+        {/* Live 3D Borehole Companion Panel — smoothly glides with scroll & clicked anomalies */}
+        {hasSelectedWell && show3DCompanion && live3DState.curvesData.depth.length >= 2 && (
+          <aside className="lg:col-span-5 lg:sticky lg:top-16 lg:max-h-[calc(100vh-5rem)] lg:overflow-y-auto custom-scrollbar space-y-3 rounded-2xl">
+            <div className="bg-wellqc-panel border border-wellqc-border rounded-2xl p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      live3DState.showingCleaned ? "bg-emerald-400 animate-pulse" : "bg-cyan-400"
+                    }`}
+                  />
+                  <span className="text-xs font-mono font-bold text-white">
+                    Live 3D Cleaning Preview
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase border ${
+                      live3DState.showingCleaned
+                        ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/40"
+                        : "bg-cyan-500/15 text-cyan-300 border-cyan-500/40"
+                    }`}
+                  >
+                    {live3DState.showingCleaned ? "Cleaned Live ✓" : "Raw Log"}
+                  </span>
+                </div>
+
+                {/* Before / After 3D Switch */}
+                {live3DState.hasCleaned && (
+                  <div className="flex items-center bg-wellqc-dark border border-wellqc-border rounded-lg p-0.5 font-mono text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => setView3DMode("RAW")}
+                      className={`px-2 py-1 rounded-md font-bold transition-colors ${
+                        !live3DState.showingCleaned
+                          ? "bg-amber-500/20 text-amber-300"
+                          : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      Before (Raw)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setView3DMode("CLEANED")}
+                      className={`px-2 py-1 rounded-md font-bold transition-colors ${
+                        live3DState.showingCleaned
+                          ? "bg-emerald-500/20 text-emerald-300"
+                          : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      After (Cleaned)
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <p className="text-[10px] font-mono text-wellqc-muted">
+                {live3DState.showingCleaned
+                  ? `Showing repaired curves with ${live3DState.anomalies.length} remaining anomaly halo(s). Click any anomaly depth on the left to inspect.`
+                  : "Click any anomaly depth on the left to snap the 3D horizon. Running cleaning updates this 3D borehole automatically."}
+              </p>
+            </div>
+
+            <Borehole3DViewer
+              compact={true}
+              wellName={wellName}
+              depthUnit={depthUnit}
+              startDepth={live3DState.startDepth}
+              stopDepth={live3DState.stopDepth}
+              curvesData={live3DState.curvesData}
+              anomalies={live3DState.anomalies}
+              selectedDepth={focused3DDepth}
+              onDepthSelect={(d: number) => setFocused3DDepth(d)}
+              onAnomalyClick={(clickedAnom) => {
+                // Match clicked 3D anomaly back to the Section 2 Review & Approve Fixes list
+                const match =
+                  targetAnomalies.find((t) => clickedAnom.id && t.id === clickedAnom.id) ||
+                  targetAnomalies.find(
+                    (t) =>
+                      t.curveMnemonic === clickedAnom.curveMnemonic &&
+                      Math.abs(t.depthStart - clickedAnom.depthStart) <= 2
+                  ) ||
+                  targetAnomalies.find(
+                    (t) => Math.abs(t.depthStart - clickedAnom.depthStart) <= 2
+                  );
+
+                if (match?.id) {
+                  setCategoryFilter("ALL");
+                  setHighlightedAnomalyId(match.id);
+                  requestAnimationFrame(() => {
+                    setTimeout(() => {
+                      document
+                        .getElementById(`qa-anom-row-${match.id}`)
+                        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                    }, 40);
+                  });
+                }
+              }}
+            />
+          </aside>
+        )}
+        </div>
 
         {/* ─── SECTION 3: Before and after ─────────────────────────────────── */}
         <section className="bg-wellqc-panel border border-wellqc-border rounded-2xl p-5 space-y-5">

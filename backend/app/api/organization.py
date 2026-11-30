@@ -18,7 +18,12 @@ from backend.app.core.config import settings
 from backend.app.core.database import get_db
 from backend.app.core.dependencies import get_current_user
 from backend.app.core.security import normalize_role
-from backend.app.core.tenancy import get_or_create_organization
+from backend.app.core.tenancy import (
+    get_or_create_organization,
+    is_org_schema_ready,
+    safe_user_org_id,
+    safe_user_org_role,
+)
 from backend.app.models.models import (
     ActivityLog,
     ClientInvite,
@@ -47,7 +52,7 @@ def get_my_organization(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    org_id = getattr(current_user, "organizationId", None)
+    org_id = safe_user_org_id(current_user)
     if not org_id:
         return {
             "organization": None,
@@ -156,7 +161,12 @@ def create_company_workspace(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if getattr(current_user, "organizationId", None):
+    if not is_org_schema_ready():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Company Workspaces migration is still pending in the database. Please run Prisma migrations first.",
+        )
+    if safe_user_org_id(current_user):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="You already belong to a Company Workspace.",
@@ -225,7 +235,12 @@ def invite_teammate(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    org_id = getattr(current_user, "organizationId", None)
+    if not is_org_schema_ready():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Company Workspaces migration is still pending in the database. Please run Prisma migrations first.",
+        )
+    org_id = safe_user_org_id(current_user)
     if not org_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

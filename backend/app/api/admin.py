@@ -11,7 +11,7 @@ from backend.app.core.config import settings
 from backend.app.core.ssrf import enforce_safe_url
 from backend.app.core.dependencies import get_current_admin_user
 from backend.app.core.security import normalize_role, hash_password
-from backend.app.core.tenancy import get_or_create_organization
+from backend.app.core.tenancy import get_or_create_organization, is_org_schema_ready
 from backend.app.models.models import (
     User,
     ActivityLog,
@@ -994,27 +994,31 @@ def create_invite(
     expires_at = now + timedelta(days=expiry_days)
 
     token = f"inv_{secrets.token_urlsafe(24)}"
-    org = get_or_create_organization(
-        db,
-        clean_company,
-        plan_tier=(req.planTier or "PRO").upper(),
-        max_seats=max(1, req.maxSeats or 10),
-    )
+    org = None
+    if is_org_schema_ready():
+        org = get_or_create_organization(
+            db,
+            clean_company,
+            plan_tier=(req.planTier or "PRO").upper(),
+            max_seats=max(1, req.maxSeats or 10),
+        )
 
-    invite = ClientInvite(
+    invite_kwargs = dict(
         token=token,
         email=clean_email,
-        company=org.name,
+        company=org.name if org else clean_company,
         contactName=req.contactName.strip() if req.contactName else None,
         planTier=(req.planTier or "PRO").upper(),
         maxSeats=max(1, req.maxSeats or 1),
         status="PENDING",
         expiresAt=expires_at,
         createdById=admin.id,
-        organizationId=org.id,
         leadId=req.leadId,
         notes=req.notes,
     )
+    if org and is_org_schema_ready():
+        invite_kwargs["organizationId"] = org.id
+    invite = ClientInvite(**invite_kwargs)
     db.add(invite)
 
     audit = ActivityLog(

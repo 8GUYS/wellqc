@@ -7,6 +7,20 @@ datasource db {
   provider = "postgresql"
 }
 
+model Organization {
+  id            String        @id @default(uuid())
+  name          String        @unique
+  slug          String        @unique
+  planTier      String        @default("PRO")
+  maxSeats      Int           @default(10)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  members       User[]
+  wells         Well[]
+  customAliases CustomAlias[]
+}
+
 model User {
   id                    String        @id @default(uuid())
   email                 String        @unique
@@ -14,6 +28,9 @@ model User {
   passwordHash          String
   role                  String        @default("USER") // ADMIN, USER
   department            String?       @default("Subsurface Analytics")
+  organizationId        String?
+  orgRole               String?       @default("MEMBER")
+  organization          Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
   avatarUrl             String?
   ndaAcceptedAt         DateTime?
   isEmailVerified       Boolean       @default(false)
@@ -81,6 +98,8 @@ model Well {
   qualityGrade String          @default("UNKNOWN") // EXCELLENT, GOOD, POOR, CRITICAL
   ownerId      String?
   owner        User?           @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  organizationId String?
+  organization Organization?   @relation(fields: [organizationId], references: [id], onDelete: SetNull)
 
   field        Field?          @relation(fields: [fieldName], references: [name])
   operator     Operator?       @relation(fields: [operatorName], references: [name])
@@ -249,8 +268,10 @@ model CustomAlias {
   addedBy          String
   addedAt          DateTime @default(now())
   userId           String
-  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   userEmail        String?
+  organizationId   String?
+  organization     Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
 
   createdAt        DateTime @default(now())
   updatedAt        DateTime @default(now()) @updatedAt

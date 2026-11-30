@@ -175,6 +175,7 @@ async def lifespan(app: FastAPI):
         logger.exception(f"Database schema check failure on startup: {e}")
 
     # Check for missing columns on User model against information_schema
+    from backend.app.core.tenancy import set_org_schema_ready
     try:
         with engine.connect() as conn:
             result = conn.execute(
@@ -187,17 +188,29 @@ async def lifespan(app: FastAPI):
                 )
             )
             db_columns = {row[0] for row in result.fetchall()}
+            has_org_table = bool(
+                conn.execute(text("""select to_regclass('public."Organization"') is not null""")).scalar()
+            )
+            org_ready = has_org_table and ("organizationId" in db_columns) and ("orgRole" in db_columns)
+            set_org_schema_ready(org_ready)
+            if org_ready:
+                logger.info("Company Workspaces (Organization) schema verified and active.")
+            else:
+                logger.warning(
+                    "Company Workspaces schema not yet migrated in DB; falling back safely to per-user isolation until Prisma migration 20261130094500_add_company_workspaces is deployed."
+                )
+
             if db_columns:
                 model_columns = {col.name for col in User.__table__.columns}
                 missing_columns = model_columns - db_columns
                 if missing_columns:
-                    logger.error(
-                        f"CRITICAL SCHEMA DRIFT: Database table 'User' is missing model columns: {sorted(missing_columns)}. "
-                        f"Ensure Prisma migration 20261110180000 has been deployed."
+                    logger.warning(
+                        f"SCHEMA DRIFT NOTICE: Database table 'User' is missing model columns: {sorted(missing_columns)}."
                     )
                 else:
                     logger.info("All User model columns verified in database schema.")
     except Exception as e:
+        set_org_schema_ready(False)
         logger.exception(f"Failed to inspect information_schema for User model columns: {e}")
 
     yield

@@ -318,6 +318,13 @@ export function HeroSection() {
                   {currentSlide.video ? (
                     <video
                       key={currentSlide.video}
+                      ref={(el) => {
+                        if (el) {
+                          el.muted = true;
+                          el.defaultMuted = true;
+                          el.play().catch(() => {});
+                        }
+                      }}
                       src={currentSlide.video}
                       poster={currentSlide.image}
                       autoPlay

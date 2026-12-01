@@ -86,10 +86,10 @@ CREATE POLICY anomaly_isolation ON "Anomaly"
   USING (
     (SELECT app_is_admin())
     OR "ownerId" = (SELECT app_user_id())
-    OR EXISTS (SELECT 1 FROM "Curve" c WHERE c."id" = "Anomaly"."curveId")
+    OR EXISTS (SELECT 1 FROM "QualityReport" qr WHERE qr."id" = "Anomaly"."qualityReportId")
   )
   WITH CHECK (
     (SELECT app_is_admin())
     OR "ownerId" = (SELECT app_user_id())
-    OR EXISTS (SELECT 1 FROM "Curve" c WHERE c."id" = "Anomaly"."curveId")
+    OR EXISTS (SELECT 1 FROM "QualityReport" qr WHERE qr."id" = "Anomaly"."qualityReportId")
   );

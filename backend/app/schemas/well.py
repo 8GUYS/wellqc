@@ -84,6 +84,7 @@ class WellListItem(BaseModel):
     uploaderName: Optional[str] = None
     uploaderEmail: Optional[str] = None
     latestLasFileCreatedAt: Optional[str] = None
+    signature: Optional[Dict[str, Any]] = None
     createdAt: str
     updatedAt: str
 

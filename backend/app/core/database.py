@@ -41,7 +41,9 @@ Base = declarative_base()
 # Until PR B enables the policies, setting these values changes nothing.
 # ---------------------------------------------------------------------------
 _SET_CTX = text(
-    "select set_config('app.user_id', :u, true), set_config('app.is_admin', :a, true)"
+    "select set_config('app.user_id', :u, true), "
+    "set_config('app.is_admin', :a, true), "
+    "set_config('app.org_id', :o, true)"
 )
 
 
@@ -49,6 +51,7 @@ def _ctx_params(session: Session) -> dict:
     return {
         "u": session.info.get("rls_user_id") or "",
         "a": "true" if session.info.get("rls_is_admin") else "false",
+        "o": session.info.get("rls_org_id") or "",
     }
 
 
@@ -70,12 +73,19 @@ def set_rls_context(db: Session, user) -> None:
     """
     is_admin = False
     user_id = ""
+    org_id = ""
     if user is not None:
         user_id = str(user.id) if getattr(user, "id", None) is not None else ""
         is_admin = (getattr(user, "role", "") or "").strip().upper() == "ADMIN"
+        try:
+            raw_org = getattr(user, "organizationId", None)
+            org_id = str(raw_org) if raw_org is not None else ""
+        except Exception:
+            org_id = ""
 
     db.info["rls_user_id"] = user_id
     db.info["rls_is_admin"] = is_admin
+    db.info["rls_org_id"] = org_id
 
     # If a transaction is already open (the auth dependency's user lookup opened
     # it), after_begin will not fire again, so set the values on it directly.

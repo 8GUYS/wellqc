@@ -351,8 +351,17 @@ def create_well(
         "operatorName": well.operatorName,
         "qualityGrade": well.qualityGrade,
     }
+    _user_id = current_user.id
+    _is_admin = normalize_role(current_user.role) == "ADMIN"
     _threading.Thread(
-        target=lambda: _asyncio.run(_fire_event("well.created", _webhook_payload, db)),
+        target=lambda: _asyncio.run(
+            _fire_event(
+                "well.created",
+                _webhook_payload,
+                user_id=_user_id,
+                is_admin=_is_admin,
+            )
+        ),
         daemon=True,
     ).start()
 

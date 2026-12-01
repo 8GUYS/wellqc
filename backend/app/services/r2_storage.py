@@ -78,6 +78,11 @@ def _get_client():
 # Public API
 # ---------------------------------------------------------------------------
 
+def get_bucket_name() -> str:
+    """Return the configured Cloudflare R2 bucket name."""
+    return _r2_config()[3]
+
+
 def is_enabled() -> bool:
     """Return True if R2 credentials are configured."""
     return _get_client() is not None
@@ -160,7 +165,7 @@ def generate_presigned_download_url(r2_key: str, expires_in: int = 3600) -> Opti
     try:
         url = client.generate_presigned_url(
             "get_object",
-            Params={"Bucket": _BUCKET, "Key": r2_key},
+            Params={"Bucket": get_bucket_name(), "Key": r2_key},
             ExpiresIn=expires_in,
         )
         return url

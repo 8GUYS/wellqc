@@ -5,7 +5,6 @@
 
 CREATE OR REPLACE FUNCTION public.app_org_id() RETURNS text
 LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('app.org_id', true), '') $$;
-
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'wellqc_api') THEN
@@ -61,12 +60,12 @@ CREATE POLICY curve_isolation ON "Curve"
   USING (
     (SELECT app_is_admin())
     OR "ownerId" = (SELECT app_user_id())
-    OR EXISTS (SELECT 1 FROM "Well" w WHERE w."id" = "Curve"."wellId")
+    OR EXISTS (SELECT 1 FROM "LASFile" l WHERE l."id" = "Curve"."lasFileId")
   )
   WITH CHECK (
     (SELECT app_is_admin())
     OR "ownerId" = (SELECT app_user_id())
-    OR EXISTS (SELECT 1 FROM "Well" w WHERE w."id" = "Curve"."wellId")
+    OR EXISTS (SELECT 1 FROM "LASFile" l WHERE l."id" = "Curve"."lasFileId")
   );
 
 DROP POLICY IF EXISTS qualityreport_isolation ON "QualityReport";
@@ -87,10 +86,10 @@ CREATE POLICY anomaly_isolation ON "Anomaly"
   USING (
     (SELECT app_is_admin())
     OR "ownerId" = (SELECT app_user_id())
-    OR EXISTS (SELECT 1 FROM "Well" w WHERE w."id" = "Anomaly"."wellId")
+    OR EXISTS (SELECT 1 FROM "Curve" c WHERE c."id" = "Anomaly"."curveId")
   )
   WITH CHECK (
     (SELECT app_is_admin())
     OR "ownerId" = (SELECT app_user_id())
-    OR EXISTS (SELECT 1 FROM "Well" w WHERE w."id" = "Anomaly"."wellId")
+    OR EXISTS (SELECT 1 FROM "Curve" c WHERE c."id" = "Anomaly"."curveId")
   );

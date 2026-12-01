@@ -21,24 +21,30 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Optional
 
 # ── Constants ────────────────────────────────────────────────────────────────
-JOB_TTL_SECONDS = 600          # 10 minutes — job evicted after this
-QUEUE_MAXSIZE   = 256          # max SSE events buffered per job
-SENTINEL        = object()     # signals stream end to consumer
+JOB_TTL_SECONDS      = 600     # 10 minutes — active job evicted after this
+JOB_DONE_TTL_SECONDS = 60      # keep finished jobs briefly for late stream connects
+QUEUE_MAXSIZE        = 256     # max SSE events buffered per job
+SENTINEL             = object() # signals stream end to consumer
 
 # ── Data model ───────────────────────────────────────────────────────────────
 
 @dataclass
 class Job:
-    job_id:     str
-    total:      int                        # total files in this batch
-    created_at: float = field(default_factory=time.monotonic)
-    queue:      asyncio.Queue = field(init=False)
+    job_id:       str
+    total:        int                        # total files in this batch
+    user_id:      Optional[str] = None
+    created_at:   float = field(default_factory=time.monotonic)
+    completed_at: Optional[float] = None
+    queue:        asyncio.Queue = field(init=False)
 
     def __post_init__(self) -> None:
         self.queue = asyncio.Queue(maxsize=QUEUE_MAXSIZE)
 
     def is_expired(self) -> bool:
-        return (time.monotonic() - self.created_at) > JOB_TTL_SECONDS
+        now = time.monotonic()
+        if self.completed_at is not None and (now - self.completed_at) > JOB_DONE_TTL_SECONDS:
+            return True
+        return (now - self.created_at) > JOB_TTL_SECONDS
 
 
 # ── Registry (module-level singleton) ────────────────────────────────────────
@@ -47,12 +53,12 @@ _jobs: Dict[str, Job] = {}
 _lock: asyncio.Lock   = asyncio.Lock()
 
 
-async def create_job(total: int) -> str:
-    """Create a new job for `total` files. Returns the job_id."""
+async def create_job(total: int, user_id: Optional[str] = None) -> str:
+    """Create a new job for `total` files owned by `user_id`. Returns the job_id."""
     _evict_expired()
     job_id = str(uuid.uuid4())
     async with _lock:
-        _jobs[job_id] = Job(job_id=job_id, total=total)
+        _jobs[job_id] = Job(job_id=job_id, total=total, user_id=user_id)
     return job_id
 
 
@@ -81,16 +87,14 @@ async def push_event(job_id: str, event: Dict[str, Any]) -> None:
 
 
 async def close_job(job_id: str) -> None:
-    """Signal stream end then remove the job from the registry."""
+    """Signal stream end and mark completed_at for delayed TTL cleanup."""
     job = _jobs.get(job_id)
     if job:
+        job.completed_at = time.monotonic()
         try:
             job.queue.put_nowait(SENTINEL)
         except asyncio.QueueFull:
             pass
-        # Give consumer a moment to drain before eviction
-        await asyncio.sleep(0.1)
-        _jobs.pop(job_id, None)
 
 
 def _evict_expired() -> None:

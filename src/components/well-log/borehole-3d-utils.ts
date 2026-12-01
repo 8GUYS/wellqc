@@ -504,3 +504,207 @@ export function buildBoreholeRingSamples(
 
   return rings;
 }
+
+export interface NetPayInterval {
+  startDepth: number;
+  endDepth: number;
+  thickness: number;
+  startIdx: number;
+  endIdx: number;
+  payType: "GAS_CROSSOVER" | "HYDROCARBON_PAY";
+  avgRt: number | null;
+  avgGr: number | null;
+}
+
+export interface FormationTop3D {
+  id: string;
+  name: string;
+  topDepth: number;
+  source: "MARKER" | "AUTO";
+  color: string;
+}
+
+/**
+ * Detects contiguous Hydrocarbon Pay & RHOB-NPHI Gas Crossover intervals along the 3D borehole
+ * and computes aggregate Net Pay thickness in the well's native depth unit.
+ */
+export function detectNetPayIntervals(ringSamples: BoreholeRingSample[]): {
+  intervals: NetPayInterval[];
+  totalThickness: number;
+} {
+  if (ringSamples.length < 2) return { intervals: [], totalThickness: 0 };
+
+  const classifyRingPay = (r: BoreholeRingSample): "GAS_CROSSOVER" | "HYDROCARBON_PAY" | null => {
+    // Must be clean-to-silty reservoir rock if GR is available
+    if (r.grVal !== null && r.grVal > 70) return null;
+
+    const nphiDec =
+      r.nphiVal !== null
+        ? r.nphiVal > 1.5
+          ? r.nphiVal * 0.01
+          : r.nphiVal
+        : null;
+    const hasGasCrossover =
+      r.rhobVal !== null &&
+      nphiDec !== null &&
+      r.rhobVal < 2.28 &&
+      nphiDec < 0.24;
+
+    if (hasGasCrossover && (r.rtVal === null || r.rtVal >= 8)) {
+      return "GAS_CROSSOVER";
+    }
+    if (r.rtVal !== null && r.rtVal >= 15) {
+      return "HYDROCARBON_PAY";
+    }
+    return null;
+  };
+
+  const intervals: NetPayInterval[] = [];
+  let inPay = false;
+  let startIdx = 0;
+  let hasGas = false;
+  let rtSum = 0;
+  let rtCnt = 0;
+  let grSum = 0;
+  let grCnt = 0;
+
+  const flushInterval = (endIdx: number) => {
+    if (endIdx - startIdx < 1) return; // Require at least 2 contiguous rings
+    const startDepth = ringSamples[startIdx].depth;
+    const endDepth = ringSamples[endIdx].depth;
+    const thickness = Math.max(0, endDepth - startDepth);
+    if (thickness <= 0) return;
+    intervals.push({
+      startDepth,
+      endDepth,
+      thickness,
+      startIdx,
+      endIdx,
+      payType: hasGas ? "GAS_CROSSOVER" : "HYDROCARBON_PAY",
+      avgRt: rtCnt > 0 ? rtSum / rtCnt : null,
+      avgGr: grCnt > 0 ? grSum / grCnt : null,
+    });
+  };
+
+  for (let i = 0; i < ringSamples.length; i++) {
+    const r = ringSamples[i];
+    const payKind = classifyRingPay(r);
+    if (payKind) {
+      if (!inPay) {
+        inPay = true;
+        startIdx = i;
+        hasGas = payKind === "GAS_CROSSOVER";
+        rtSum = 0;
+        rtCnt = 0;
+        grSum = 0;
+        grCnt = 0;
+      } else if (payKind === "GAS_CROSSOVER") {
+        hasGas = true;
+      }
+      if (r.rtVal !== null) {
+        rtSum += r.rtVal;
+        rtCnt++;
+      }
+      if (r.grVal !== null) {
+        grSum += r.grVal;
+        grCnt++;
+      }
+    } else if (inPay) {
+      flushInterval(i - 1);
+      inPay = false;
+    }
+  }
+  if (inPay) {
+    flushInterval(ringSamples.length - 1);
+  }
+
+  const totalThickness = intervals.reduce((acc, it) => acc + it.thickness, 0);
+  return { intervals, totalThickness };
+}
+
+/**
+ * Automatically detects major lithological / stratigraphic bed boundaries from Gamma Ray (GR)
+ * transitions when no explicit FormationMarker picks are stored for the well.
+ */
+export function detectAutoFormationTops(
+  ringSamples: BoreholeRingSample[],
+  maxTops: number = 5
+): FormationTop3D[] {
+  const n = ringSamples.length;
+  if (n < 16) return [];
+
+  const win = Math.max(3, Math.floor(n / 30));
+  const minSpacing = Math.max(6, Math.floor(n / (maxTops + 1.5)));
+
+  const candidates: { idx: number; score: number; intoSand: boolean; depth: number }[] = [];
+
+  for (let i = win; i < n - win; i++) {
+    let prevSum = 0;
+    let prevCnt = 0;
+    let nextSum = 0;
+    let nextCnt = 0;
+
+    for (let k = i - win; k < i; k++) {
+      const v = ringSamples[k].grVal;
+      if (v !== null) {
+        prevSum += v;
+        prevCnt++;
+      }
+    }
+    for (let k = i; k < i + win; k++) {
+      const v = ringSamples[k].grVal;
+      if (v !== null) {
+        nextSum += v;
+        nextCnt++;
+      }
+    }
+    if (prevCnt < 2 || nextCnt < 2) continue;
+
+    const prevAvg = prevSum / prevCnt;
+    const nextAvg = nextSum / nextCnt;
+    const delta = nextAvg - prevAvg;
+    if (Math.abs(delta) >= 22) {
+      candidates.push({
+        idx: i,
+        score: Math.abs(delta),
+        intoSand: delta < 0,
+        depth: ringSamples[i].depth,
+      });
+    }
+  }
+
+  // Greedy non-maximum suppression by gradient magnitude
+  candidates.sort((a, b) => b.score - a.score);
+  const picked: typeof candidates = [];
+  for (const c of candidates) {
+    if (picked.length >= maxTops) break;
+    if (picked.every((p) => Math.abs(p.idx - c.idx) >= minSpacing)) {
+      picked.push(c);
+    }
+  }
+
+  picked.sort((a, b) => a.depth - b.depth);
+
+  let sandNum = 0;
+  let shaleNum = 0;
+  return picked.map((p, i) => {
+    if (p.intoSand) {
+      sandNum++;
+      return {
+        id: `auto-top-${i}`,
+        name: `Sandstone Top S${sandNum}`,
+        topDepth: p.depth,
+        source: "AUTO" as const,
+        color: "#facc15",
+      };
+    }
+    shaleNum++;
+    return {
+      id: `auto-top-${i}`,
+      name: `Shale Seal Top SH${shaleNum}`,
+      topDepth: p.depth,
+      source: "AUTO" as const,
+      color: "#38bdf8",
+    };
+  });
+}

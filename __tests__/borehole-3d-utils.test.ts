@@ -3,6 +3,8 @@ import {
   classifyFormationAtDepth,
   computeMinimumCurvaturePath,
   computeRingRadius,
+  detectAutoFormationTops,
+  detectNetPayIntervals,
   getDefaultPaletteForCurve,
   normalizeCurveSample,
   sampleColorMap,
@@ -141,5 +143,60 @@ describe("3D Borehole Cylinder & Caliper Mesh Utilities", () => {
     });
     expect(washedShale.lithology).toContain("Shale");
     expect(washedShale.boreholeState).toContain("Severe Washout");
+  });
+
+  test("detectNetPayIntervals identifies hydrocarbon pay & gas crossover zones and computes thickness", () => {
+    const depths = Array.from({ length: 40 }, (_, i) => 2000 + i * 2);
+    // Shale (0..9), Gas Sand (10..19), Shale (20..29), Oil Sand (30..39)
+    const gr = depths.map((_, i) => (i >= 10 && i <= 19) || (i >= 30 && i <= 39) ? 30 : 115);
+    const rt = depths.map((_, i) => (i >= 10 && i <= 19) ? 45 : (i >= 30 && i <= 39) ? 28 : 1.5);
+    const rhob = depths.map((_, i) => (i >= 10 && i <= 19) ? 2.10 : 2.42);
+    const nphi = depths.map((_, i) => (i >= 10 && i <= 19) ? 0.16 : 0.30);
+
+    const rings = buildBoreholeRingSamples({
+      depthArr: depths,
+      attrSeries: gr,
+      grSeries: gr,
+      rtSeries: rt,
+      rhobSeries: rhob,
+      nphiSeries: nphi,
+      minVal: 0,
+      maxVal: 150,
+      isLogScale: false,
+      baseRadius: 1.2,
+      nominalBitSize: 8.5,
+      useCaliperMesh: false,
+      maxRings: 40,
+    });
+
+    const pay = detectNetPayIntervals(rings);
+    expect(pay.intervals).toHaveLength(2);
+    expect(pay.intervals[0].payType).toBe("GAS_CROSSOVER");
+    expect(pay.intervals[1].payType).toBe("HYDROCARBON_PAY");
+    expect(pay.totalThickness).toBeGreaterThan(30);
+  });
+
+  test("detectAutoFormationTops detects major sand/shale lithological transitions", () => {
+    const depths = Array.from({ length: 80 }, (_, i) => 2000 + i * 2);
+    // Shale (0..24) -> Sand (25..54) -> Shale (55..79)
+    const gr = depths.map((_, i) => (i >= 25 && i < 55 ? 30 : 115));
+
+    const rings = buildBoreholeRingSamples({
+      depthArr: depths,
+      attrSeries: gr,
+      grSeries: gr,
+      minVal: 0,
+      maxVal: 150,
+      isLogScale: false,
+      baseRadius: 1.2,
+      nominalBitSize: 8.5,
+      useCaliperMesh: false,
+      maxRings: 80,
+    });
+
+    const tops = detectAutoFormationTops(rings, 4);
+    expect(tops.length).toBeGreaterThanOrEqual(2);
+    expect(tops.some((t) => t.name.includes("Sandstone Top"))).toBe(true);
+    expect(tops.some((t) => t.name.includes("Shale Seal Top"))).toBe(true);
   });
 });

@@ -30,9 +30,12 @@ import {
   ColorPaletteId,
   BoreholeRingSample,
   FormationClassification,
+  FormationTop3D,
   buildBoreholeRingSamples,
   classifyFormationAtDepth,
   computeMinimumCurvaturePath,
+  detectAutoFormationTops,
+  detectNetPayIntervals,
   getDefaultPaletteForCurve,
   sampleColorMap,
 } from "./borehole-3d-utils";
@@ -54,6 +57,13 @@ export interface Borehole3DViewerProps {
     anomalyType: string;
     severity: string;
     description: string;
+  }[];
+  formationMarkers?: {
+    id?: string;
+    formationName: string;
+    topDepth: number;
+    bottomDepth?: number | null;
+    source?: string;
   }[];
   selectedDepth?: number | null;
   onDepthSelect?: (depth: number) => void;
@@ -145,6 +155,48 @@ function createDepthSprite(text: string): { sprite: THREE.Sprite; texture: THREE
   return { sprite, texture, material };
 }
 
+/** Creates a crisp 3D formation horizon label sprite (e.g. "Agbada Top · 2410 m"). */
+function createFormationSprite(
+  name: string,
+  depthLabel: string,
+  accentHex: string
+): { sprite: THREE.Sprite; texture: THREE.CanvasTexture; material: THREE.SpriteMaterial } {
+  const canvas = document.createElement("canvas");
+  canvas.width = 420;
+  canvas.height = 76;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+    ctx.strokeStyle = accentHex;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(6, 8, 408, 60, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    // Accent bar on left
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(14, 18, 6, 40);
+
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "bold 22px monospace";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    const truncated = name.length > 22 ? `${name.slice(0, 21)}…` : name;
+    ctx.fillText(truncated, 30, 29);
+
+    ctx.fillStyle = accentHex;
+    ctx.font = "bold 18px monospace";
+    ctx.fillText(depthLabel, 30, 53);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.needsUpdate = true;
+  const material = new THREE.SpriteMaterial({ map: texture, transparent: true });
+  const sprite = new THREE.Sprite(material);
+  sprite.scale.set(4.1, 0.75, 1);
+  return { sprite, texture, material };
+}
+
 export function Borehole3DViewer({
   wellName,
   depthUnit,
@@ -152,6 +204,7 @@ export function Borehole3DViewer({
   stopDepth,
   curvesData,
   anomalies = [],
+  formationMarkers = [],
   selectedDepth,
   onDepthSelect,
   onAnomalyClick,
@@ -229,6 +282,9 @@ export function Borehole3DViewer({
   const [showBitReference, setShowBitReference] = useState<boolean>(true);
   const [showLogRibbons, setShowLogRibbons] = useState<boolean>(Boolean(grCurveKey || rtCurveKey));
   const [showAnomalies, setShowAnomalies] = useState<boolean>(true);
+  const [showFormationTops, setShowFormationTops] = useState<boolean>(true);
+  const [showNetPaySleeves, setShowNetPaySleeves] = useState<boolean>(true);
+  const [cutawayMode, setCutawayMode] = useState<boolean>(false);
   const [useTrajectory, setUseTrajectory] = useState<boolean>(Boolean(inclCurveKey));
   const [autoRotate, setAutoRotate] = useState<boolean>(true);
   const [interactionMode, setInteractionMode] = useState<"ORBIT" | "PAN">("ORBIT");
@@ -344,6 +400,27 @@ export function Borehole3DViewer({
       .filter((a) => a.depthStart >= winMinDepth && a.depthStart <= winMaxDepth)
       .sort((a, b) => a.depthStart - b.depthStart);
   }, [anomalies, winMinDepth, winMaxDepth]);
+
+  // Detected Hydrocarbon Pay & RHOB-NPHI Gas Crossover Intervals
+  const netPayData = useMemo(() => detectNetPayIntervals(ringSamples), [ringSamples]);
+
+  // 3D Formation Tops (uses stored FormationMarker picks if provided, else auto-detects major GR bed tops)
+  const resolvedFormationTops: FormationTop3D[] = useMemo(() => {
+    if (formationMarkers && formationMarkers.length > 0) {
+      return formationMarkers
+        .filter((m) => m.topDepth >= winMinDepth && m.topDepth <= winMaxDepth)
+        .sort((a, b) => a.topDepth - b.topDepth)
+        .slice(0, 12)
+        .map((m, idx) => ({
+          id: m.id || `marker-${idx}`,
+          name: m.formationName,
+          topDepth: m.topDepth,
+          source: "MARKER" as const,
+          color: "#c084fc",
+        }));
+    }
+    return detectAutoFormationTops(ringSamples, 5);
+  }, [formationMarkers, ringSamples, winMinDepth, winMaxDepth]);
 
   /** Smoothly fly camera to a specific vertical depth percentage (0 = top, 100 = bottom) */
   const flyToDepthPct = useCallback(
@@ -620,13 +697,17 @@ export function Borehole3DViewer({
 
     const disposables: { dispose: () => void }[] = [];
 
-    // --- 1. Borehole Cylindrical Vertex-Colored Mesh ---
+    // --- 1. Borehole Cylindrical Vertex-Colored Mesh (Supports 90° Core Cutaway Mode) ---
     const numRings = ringSamples.length;
     const stride = RADIAL_SEGMENTS + 1;
     const vertexCount = numRings * stride;
     const positions = new Float32Array(vertexCount * 3);
     const colors = new Float32Array(vertexCount * 3);
     const indices: number[] = [];
+
+    // In 90° Cutaway Mode, sweep 270° starting at +45° so the open wedge faces the default Iso camera
+    const thetaStart = cutawayMode ? Math.PI * 0.45 : 0;
+    const thetaSweep = cutawayMode ? Math.PI * 1.5 : Math.PI * 2;
 
     for (let r = 0; r < numRings; r++) {
       const sample = ringSamples[r];
@@ -638,7 +719,7 @@ export function Borehole3DViewer({
           : sampleColorMap(sample.normalizedAttr, activePalette);
 
       for (let s = 0; s <= RADIAL_SEGMENTS; s++) {
-        const theta = (s / RADIAL_SEGMENTS) * Math.PI * 2;
+        const theta = thetaStart + (s / RADIAL_SEGMENTS) * thetaSweep;
         const idx = r * stride + s;
         positions[idx * 3] = sample.centerX + Math.cos(theta) * rad;
         positions[idx * 3 + 1] = y;
@@ -676,6 +757,103 @@ export function Borehole3DViewer({
     const boreholeMesh = new THREE.Mesh(boreholeGeo, boreholeMat);
     scene.add(boreholeMesh);
     disposables.push(boreholeGeo, boreholeMat);
+
+    // --- 1b. Cutaway Cross-Section Inner Borehole Cavity & Radial Cut Walls ---
+    if (cutawayMode) {
+      const innerCavityR = BASE_RADIUS * radiusScale * 0.42;
+      const buildCutWall = (angleRad: number) => {
+        const wallPos = new Float32Array(numRings * 2 * 3);
+        const wallCol = new Float32Array(numRings * 2 * 3);
+        const wallIdx: number[] = [];
+        const dx = Math.cos(angleRad);
+        const dz = Math.sin(angleRad);
+
+        for (let r = 0; r < numRings; r++) {
+          const sample = ringSamples[r];
+          const y = CYLINDER_HEIGHT / 2 - (r / (numRings - 1)) * CYLINDER_HEIGHT;
+          const outerR = sample.radius;
+          const [cr, cg, cb] =
+            sample.normalizedAttr < 0
+              ? [0.12, 0.14, 0.18]
+              : sampleColorMap(sample.normalizedAttr, activePalette);
+
+          const i0 = r * 2;
+          const i1 = r * 2 + 1;
+          wallPos[i0 * 3] = sample.centerX + dx * innerCavityR;
+          wallPos[i0 * 3 + 1] = y;
+          wallPos[i0 * 3 + 2] = sample.centerZ + dz * innerCavityR;
+
+          wallPos[i1 * 3] = sample.centerX + dx * outerR;
+          wallPos[i1 * 3 + 1] = y;
+          wallPos[i1 * 3 + 2] = sample.centerZ + dz * outerR;
+
+          // Darker mud/cavity edge inside, bright lithology rock at outer rim
+          wallCol[i0 * 3] = 0.08;
+          wallCol[i0 * 3 + 1] = 0.13;
+          wallCol[i0 * 3 + 2] = 0.22;
+          wallCol[i1 * 3] = cr * 0.92;
+          wallCol[i1 * 3 + 1] = cg * 0.92;
+          wallCol[i1 * 3 + 2] = cb * 0.92;
+        }
+        for (let r = 0; r < numRings - 1; r++) {
+          const a = r * 2;
+          const b = a + 2;
+          const c = b + 1;
+          const d = a + 1;
+          wallIdx.push(a, b, d, b, c, d);
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.BufferAttribute(wallPos, 3));
+        geo.setAttribute("color", new THREE.BufferAttribute(wallCol, 3));
+        geo.setIndex(wallIdx);
+        geo.computeVertexNormals();
+        const mat = new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 0.55,
+          metalness: 0.08,
+          side: THREE.DoubleSide,
+        });
+        scene.add(new THREE.Mesh(geo, mat));
+        disposables.push(geo, mat);
+      };
+
+      buildCutWall(thetaStart);
+      buildCutWall(thetaStart + thetaSweep);
+
+      // Inner wellbore mud cavity tube
+      const cavityPos = new Float32Array(numRings * stride * 3);
+      const cavityIdx: number[] = [];
+      for (let r = 0; r < numRings; r++) {
+        const sample = ringSamples[r];
+        const y = CYLINDER_HEIGHT / 2 - (r / (numRings - 1)) * CYLINDER_HEIGHT;
+        for (let s = 0; s <= RADIAL_SEGMENTS; s++) {
+          const theta = thetaStart + (s / RADIAL_SEGMENTS) * thetaSweep;
+          const idx = r * stride + s;
+          cavityPos[idx * 3] = sample.centerX + Math.cos(theta) * innerCavityR;
+          cavityPos[idx * 3 + 1] = y;
+          cavityPos[idx * 3 + 2] = sample.centerZ + Math.sin(theta) * innerCavityR;
+        }
+      }
+      for (let r = 0; r < numRings - 1; r++) {
+        for (let s = 0; s < RADIAL_SEGMENTS; s++) {
+          const a = r * stride + s;
+          const b = a + stride;
+          cavityIdx.push(a, b, a + 1, b, b + 1, a + 1);
+        }
+      }
+      const cavityGeo = new THREE.BufferGeometry();
+      cavityGeo.setAttribute("position", new THREE.BufferAttribute(cavityPos, 3));
+      cavityGeo.setIndex(cavityIdx);
+      cavityGeo.computeVertexNormals();
+      const cavityMat = new THREE.MeshStandardMaterial({
+        color: 0x0b1220,
+        roughness: 0.8,
+        metalness: 0.1,
+        side: THREE.DoubleSide,
+      });
+      scene.add(new THREE.Mesh(cavityGeo, cavityMat));
+      disposables.push(cavityGeo, cavityMat);
+    }
 
     // --- 2. Petrel-Style 3D Extruded Log Ribbons (GR West Fin & RT East Fin) ---
     const ribbonMeshes: THREE.Mesh[] = [];
@@ -833,6 +1011,138 @@ export function Borehole3DViewer({
         halo.userData = { anomaly: a, ringIdx: rIdx, ringY };
         scene.add(halo);
         anomalyMeshes.push(halo);
+      }
+    }
+
+    // --- 5c. 3D Net Pay & Gas Crossover Sleeves ---
+    if (showNetPaySleeves && netPayData.intervals.length > 0) {
+      const oilPayMat = new THREE.MeshBasicMaterial({
+        color: 0x10b981,
+        transparent: true,
+        opacity: 0.22,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const gasPayMat = new THREE.MeshBasicMaterial({
+        color: 0xfacc15,
+        transparent: true,
+        opacity: 0.26,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const collarOilMat = new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.72 });
+      const collarGasMat = new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.8 });
+      disposables.push(oilPayMat, gasPayMat, collarOilMat, collarGasMat);
+
+      for (const iv of netPayData.intervals) {
+        const segCount = iv.endIdx - iv.startIdx + 1;
+        if (segCount < 2) continue;
+
+        const sleevePos = new Float32Array(segCount * stride * 3);
+        const sleeveIdx: number[] = [];
+        for (let k = 0; k < segCount; k++) {
+          const r = iv.startIdx + k;
+          const sample = ringSamples[r];
+          const y = CYLINDER_HEIGHT / 2 - (r / (numRings - 1)) * CYLINDER_HEIGHT;
+          const sleeveR = sample.radius + 0.14;
+          for (let s = 0; s <= RADIAL_SEGMENTS; s++) {
+            const theta = thetaStart + (s / RADIAL_SEGMENTS) * thetaSweep;
+            const idx = k * stride + s;
+            sleevePos[idx * 3] = sample.centerX + Math.cos(theta) * sleeveR;
+            sleevePos[idx * 3 + 1] = y;
+            sleevePos[idx * 3 + 2] = sample.centerZ + Math.sin(theta) * sleeveR;
+          }
+        }
+        for (let k = 0; k < segCount - 1; k++) {
+          for (let s = 0; s < RADIAL_SEGMENTS; s++) {
+            const a = k * stride + s;
+            const b = a + stride;
+            sleeveIdx.push(a, b, a + 1, b, b + 1, a + 1);
+          }
+        }
+
+        const sleeveGeo = new THREE.BufferGeometry();
+        sleeveGeo.setAttribute("position", new THREE.BufferAttribute(sleevePos, 3));
+        sleeveGeo.setIndex(sleeveIdx);
+        sleeveGeo.computeVertexNormals();
+        const isGas = iv.payType === "GAS_CROSSOVER";
+        scene.add(new THREE.Mesh(sleeveGeo, isGas ? gasPayMat : oilPayMat));
+        disposables.push(sleeveGeo);
+
+        // Top & Bottom Pay Collar Rings
+        for (const edgeIdx of [iv.startIdx, iv.endIdx]) {
+          const edgeSample = ringSamples[edgeIdx];
+          const edgeY = CYLINDER_HEIGHT / 2 - (edgeIdx / (numRings - 1)) * CYLINDER_HEIGHT;
+          const collarGeo = new THREE.TorusGeometry(edgeSample.radius + 0.16, 0.025, 8, 40);
+          const collar = new THREE.Mesh(collarGeo, isGas ? collarGasMat : collarOilMat);
+          collar.rotation.x = Math.PI / 2;
+          collar.position.set(edgeSample.centerX, edgeY, edgeSample.centerZ);
+          scene.add(collar);
+          disposables.push(collarGeo);
+        }
+      }
+    }
+
+    // --- 5d. 3D Formation Tops & Geological Horizon Discs ---
+    if (showFormationTops && resolvedFormationTops.length > 0) {
+      const discRadius = BASE_RADIUS * radiusScale * 2.45;
+      const horizonCircleGeo = new THREE.CircleGeometry(discRadius, 48);
+      const horizonEdgeGeo = new THREE.TorusGeometry(discRadius, 0.032, 8, 48);
+      disposables.push(horizonCircleGeo, horizonEdgeGeo);
+
+      for (const top of resolvedFormationTops) {
+        const norm = Math.max(0, Math.min(1, (top.topDepth - winMinDepth) / winSpan));
+        const topY = CYLINDER_HEIGHT / 2 - norm * CYLINDER_HEIGHT;
+        const rIdx = Math.min(numRings - 1, Math.max(0, Math.round(norm * (numRings - 1))));
+        const cx = ringSamples[rIdx].centerX;
+        const cz = ringSamples[rIdx].centerZ;
+        const colorNum = new THREE.Color(top.color);
+
+        const discMat = new THREE.MeshBasicMaterial({
+          color: colorNum,
+          transparent: true,
+          opacity: 0.12,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        const edgeMat = new THREE.MeshBasicMaterial({
+          color: colorNum,
+          transparent: true,
+          opacity: 0.72,
+        });
+        const lineMat = new THREE.LineBasicMaterial({
+          color: colorNum,
+          transparent: true,
+          opacity: 0.6,
+        });
+
+        const planeMesh = new THREE.Mesh(horizonCircleGeo, discMat);
+        planeMesh.rotation.x = -Math.PI / 2;
+        planeMesh.position.set(cx, topY, cz);
+        scene.add(planeMesh);
+
+        const ringMesh = new THREE.Mesh(horizonEdgeGeo, edgeMat);
+        ringMesh.rotation.x = Math.PI / 2;
+        ringMesh.position.set(cx, topY, cz);
+        scene.add(ringMesh);
+
+        // Leader line extending to the right-side formation label
+        const labelX = cx + discRadius + 1.9;
+        const leaderGeo = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(cx + discRadius, topY, cz),
+          new THREE.Vector3(labelX - 1.2, topY, cz),
+        ]);
+        scene.add(new THREE.Line(leaderGeo, lineMat));
+
+        const { sprite, texture, material } = createFormationSprite(
+          top.name,
+          `${top.topDepth.toFixed(1)} ${depthUnit}`,
+          top.color
+        );
+        sprite.position.set(labelX + 0.85, topY, cz);
+        scene.add(sprite);
+
+        disposables.push(discMat, edgeMat, lineMat, leaderGeo, texture, material);
       }
     }
 
@@ -1199,6 +1509,11 @@ export function Borehole3DViewer({
     showBitReference,
     showLogRibbons,
     showAnomalies,
+    showFormationTops,
+    showNetPaySleeves,
+    cutawayMode,
+    netPayData,
+    resolvedFormationTops,
     useTrajectory,
     radiusScale,
     anomalies,
@@ -1348,6 +1663,14 @@ export function Borehole3DViewer({
               <div className="hidden sm:flex text-slate-400 items-center gap-2">
                 {grCurveKey && <span className="text-yellow-300">← West Fin: {grCurveKey}</span>}
                 {rtCurveKey && <span className="text-rose-400">East Fin: {rtCurveKey} →</span>}
+              </div>
+            )}
+            {showNetPaySleeves && netPayData.intervals.length > 0 && (
+              <div className="flex items-center gap-1.5 text-emerald-300 font-bold pt-0.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                <span className="truncate">
+                  NET PAY: {netPayData.totalThickness.toFixed(1)} {depthUnit} ({netPayData.intervals.length} {netPayData.intervals.length === 1 ? "zone" : "zones"})
+                </span>
               </div>
             )}
           </div>
@@ -1890,6 +2213,40 @@ export function Borehole3DViewer({
                 checked={showAnomalies}
                 onChange={(e) => setShowAnomalies(e.target.checked)}
                 className="accent-rose-400 w-4 h-4"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-2 cursor-pointer">
+              <span className="text-slate-200">
+                3D Formation Tops ({resolvedFormationTops.length})
+              </span>
+              <input
+                type="checkbox"
+                checked={showFormationTops}
+                onChange={(e) => setShowFormationTops(e.target.checked)}
+                className="accent-purple-400 w-4 h-4"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-2 cursor-pointer">
+              <span className="text-emerald-300">
+                Net Pay Sleeves ({netPayData.intervals.length > 0 ? `${netPayData.totalThickness.toFixed(0)} ${depthUnit}` : "0"})
+              </span>
+              <input
+                type="checkbox"
+                checked={showNetPaySleeves}
+                onChange={(e) => setShowNetPaySleeves(e.target.checked)}
+                className="accent-emerald-400 w-4 h-4"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-2 cursor-pointer">
+              <span className="text-amber-300">90° Core Cutaway Cross-Section</span>
+              <input
+                type="checkbox"
+                checked={cutawayMode}
+                onChange={(e) => setCutawayMode(e.target.checked)}
+                className="accent-amber-400 w-4 h-4"
               />
             </label>
 

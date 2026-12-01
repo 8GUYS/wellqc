@@ -41,3 +41,26 @@ def test_metrics_excluded_from_openapi_schema(client):
     schema = response.json()
     paths = schema.get("paths", {})
     assert "/metrics" not in paths, "/metrics must not appear in Swagger UI"
+
+
+def test_metrics_requires_bearer_token_when_configured(client, monkeypatch):
+    from backend.app.core.config import settings
+
+    monkeypatch.setattr(settings, "METRICS_AUTH_TOKEN", "test-metrics-secret-token")
+
+    unauth = client.get("/metrics")
+    assert unauth.status_code == 401
+    assert unauth.headers.get("www-authenticate") == "Bearer"
+
+    wrong_token = client.get("/metrics", headers={"Authorization": "Bearer wrong"})
+    assert wrong_token.status_code == 401
+
+    wrong_scheme = client.get("/metrics", headers={"Authorization": "Basic dXNlcjpwYXNz"})
+    assert wrong_scheme.status_code == 401
+
+    valid = client.get(
+        "/metrics",
+        headers={"Authorization": "Bearer test-metrics-secret-token"},
+    )
+    assert valid.status_code == 200
+    assert "text/plain" in valid.headers.get("content-type", "")

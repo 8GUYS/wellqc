@@ -73,6 +73,7 @@ class Settings(BaseSettings):
 
     # Observability & Error Tracking
     SENTRY_DSN: str = os.getenv("SENTRY_DSN", "")
+    METRICS_AUTH_TOKEN: str = os.getenv("METRICS_AUTH_TOKEN", "")
 
     # Database
     DATABASE_URL: str = (

@@ -62,6 +62,16 @@ export interface WellListItem {
   uploaderName?: string | null;
   uploaderEmail?: string | null;
   latestLasFileCreatedAt?: string | null;
+  signature?: {
+    hash: string;
+    shortHash: string;
+    sealId: string;
+    timestamp: string;
+    standard: string;
+    algorithm: string;
+    issuingAuthority: string;
+    isServerSigned?: boolean;
+  } | null;
   createdAt: string;
   updatedAt: string;
 }

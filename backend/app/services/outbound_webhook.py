@@ -25,7 +25,10 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
+from types import SimpleNamespace
 import httpx
+
+from backend.app.core.ssrf import SSRFValidationError, validate_safe_url
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -41,8 +44,12 @@ def _sign_payload(secret: str, body: bytes) -> str:
 
 
 async def _deliver_once(url: str, headers: dict, body: bytes) -> int:
-    """POST *body* to *url* with *headers*. Returns HTTP status code."""
-    async with httpx.AsyncClient(timeout=_DELIVERY_TIMEOUT_SECONDS) as client:
+    """Re-validate *url* for SSRF and POST *body* with redirects disabled."""
+    validate_safe_url(url)
+    async with httpx.AsyncClient(
+        timeout=_DELIVERY_TIMEOUT_SECONDS,
+        follow_redirects=False,
+    ) as client:
         response = await client.post(url, content=body, headers=headers)
         return response.status_code
 
@@ -84,6 +91,12 @@ async def _dispatch_to_subscriber(
                 "Webhook %s non-2xx from %s (attempt %d, status %d)",
                 webhook_id, url, attempt, status,
             )
+        except SSRFValidationError as exc:
+            logger.warning(
+                "Webhook %s blocked by delivery-time SSRF guard (%s): %s",
+                webhook_id, url, exc,
+            )
+            return
         except Exception as exc:
             logger.warning(
                 "Webhook %s delivery error on attempt %d to %s: %s",
@@ -99,37 +112,46 @@ async def _dispatch_to_subscriber(
     )
 
 
-async def fire_event(event: str, payload: dict[str, Any], db) -> None:
+async def fire_event(
+    event: str,
+    payload: dict[str, Any],
+    db=None,
+    user_id: str | None = None,
+    is_admin: bool = False,
+) -> None:
     """
     Look up all active Webhook subscribers for *event* and dispatch in parallel.
 
-    Call this from any API endpoint after a state-changing operation:
-
-        from backend.app.services.outbound_webhook import fire_event
-        asyncio.ensure_future(fire_event("well.certified", {"wellId": well.id, ...}, db))
-
-    *db* is a SQLAlchemy Session.  Webhook rows are read synchronously (fast
-    primary-key scan) before the async dispatch fan-out starts.
-
-    Supported event names (extend as needed):
-        well.certified      — a well's status was promoted to CERTIFIED
-        well.created        — a new well record was created
-        las.committed       — a LAS file was successfully committed and QA'd
-        las.batch_complete  — an SSE batch job completed
+    When *db* is omitted (recommended for detached background tasks/threads),
+    opens a dedicated SessionLocal() with RLS context and closes it cleanly.
     """
+    from backend.app.core.database import SessionLocal, set_rls_context
     from backend.app.models.models import Webhook
 
+    own_db = None
+    session = db
     try:
-        # Read matching webhooks synchronously (we're inside an async context
-        # but SQLAlchemy sync session is fine for a quick indexed query).
+        if session is None:
+            own_db = SessionLocal()
+            set_rls_context(
+                own_db,
+                SimpleNamespace(id=user_id or "", role="ADMIN" if is_admin else "USER")
+                if user_id
+                else None,
+            )
+            session = own_db
+
         webhooks = (
-            db.query(Webhook)
+            session.query(Webhook)
             .filter(Webhook.active == True)  # noqa: E712
             .all()
         )
     except Exception as exc:
         logger.error("fire_event: DB query failed for event '%s': %s", event, exc)
         return
+    finally:
+        if own_db is not None:
+            own_db.close()
 
     # Filter to those subscribed to this event
     targets = [

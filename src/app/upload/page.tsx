@@ -93,18 +93,21 @@ export default function LASUploadPage() {
   const [restoredFromStorage, setRestoredFromStorage] = useState(false);
   const [wellsRefreshKey, setWellsRefreshKey] = useState(0);
 
-  // User Profile & Pro Gating State
+  // User Profile & License Gating State
   const [userProfile, setUserProfile] = useState<{
+    loaded: boolean;
     tier: string;
     role: string;
-    freeChecksUsed?: number;
   }>({
-    tier: "FREE",
-    role: "USER",
-    freeChecksUsed: 0,
+    loaded: false,
+    tier: "",
+    role: "",
   });
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
-  const isFreeTier = userProfile.tier === "FREE" && userProfile.role !== "ADMIN";
+  const isUnlicensed =
+    userProfile.loaded &&
+    !["PRO", "TEAM", "ENTERPRISE"].includes(userProfile.tier) &&
+    userProfile.role !== "ADMIN";
 
   // ── Async SSE batch progress (CE1-31) ─────────────────────────────────────
   const {
@@ -124,28 +127,15 @@ export default function LASUploadPage() {
         if (res.ok) {
           const { user } = await res.json();
           if (active && user) {
-            let checksUsed = user.freeChecksUsed || 0;
-            try {
-              const checkRes = await fetch("/api/las/check", { cache: "no-store" });
-              if (checkRes.ok) {
-                const checkData = await checkRes.json();
-                if (typeof checkData.freeChecksUsed === "number") {
-                  checksUsed = Math.max(checksUsed, checkData.freeChecksUsed);
-                }
-              }
-            } catch {
-              // fallback to user.freeChecksUsed
-            }
-
             setUserProfile({
+              loaded: true,
               tier: (user.tier || "FREE").toUpperCase(),
               role: (user.role || "USER").toUpperCase(),
-              freeChecksUsed: checksUsed,
             });
           }
         }
       } catch {
-        // default to free
+        // leave unloaded on transient error
       }
     }
     loadUserProfile();
@@ -262,25 +252,12 @@ export default function LASUploadPage() {
   };
 
   const queueFiles = async (files: File[]) => {
-    const freeChecksUsed = userProfile.freeChecksUsed || 0;
-    const isLimitReached = isFreeTier && freeChecksUsed >= 3;
-    if (isFreeTier) {
-      if (isLimitReached) {
-        setSaveError(
-          "Free tier upload limit reached: You have uploaded 3 of 3 allowed LAS files. Please upgrade to WellQC Pro for unlimited uploads."
-        );
-        setUpgradeModalOpen(true);
-        return;
-      }
-      const remaining = Math.max(0, 3 - freeChecksUsed);
-      if (files.length > remaining) {
-        setSaveError(
-          `Free tier allows up to 3 total files. You have ${remaining} slot${remaining === 1 ? "" : "s"} remaining. Upgrading to Pro unlocks unlimited batch uploads.`
-        );
-        setUpgradeModalOpen(true);
-        files = files.slice(0, remaining);
-        if (files.length === 0) return;
-      }
+    if (isUnlicensed) {
+      setSaveError(
+        "An active WellQC+ commercial license is required to upload and ingest LAS well logs. Activate a Professional or Team Workspace license to continue."
+      );
+      setUpgradeModalOpen(true);
+      return;
     }
 
     const lasFiles = files.filter((file) => /\.(las|txt)$/i.test(file.name) && file.size <= 20 * 1024 * 1024);
@@ -440,13 +417,6 @@ export default function LASUploadPage() {
       }
       const errDetail = result?.detail || result?.error || `Unable to upload this LAS file (HTTP ${response.status}).`;
       throw new Error(errDetail);
-    }
-
-    if (isFreeTier) {
-      setUserProfile((prev) => ({
-        ...prev,
-        freeChecksUsed: (prev.freeChecksUsed || 0) + 1,
-      }));
     }
 
     return result as { message: string; well: { id: string; name: string; qualityScore: number } };
@@ -750,10 +720,6 @@ export default function LASUploadPage() {
         <UploadDropzone
           onFilesSelected={queueFiles}
           disabled={isProcessing}
-          isFreeTier={isFreeTier}
-          freeChecksUsed={userProfile.freeChecksUsed || 0}
-          maxFreeChecks={3}
-          onUpgradeRequest={() => setUpgradeModalOpen(true)}
         />
 
         {saveError && (

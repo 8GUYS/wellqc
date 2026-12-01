@@ -22,6 +22,7 @@ import {
   ChevronUp,
   ChevronDown,
   Maximize2,
+  Camera,
 } from "lucide-react";
 import { STANDARD_CURVES, standardiseMnemonic } from "@/lib/las/standardiser";
 import { isValidSample } from "./petrophysical-fills";
@@ -80,7 +81,7 @@ export interface Borehole3DViewerProps {
 }
 
 const CYLINDER_HEIGHT = 18;
-const RADIAL_SEGMENTS = 48;
+const RADIAL_SEGMENTS = 32;
 const BASE_RADIUS = 1.2;
 const STANDARD_BIT_SIZES = [17.5, 12.25, 8.5, 6.0];
 
@@ -149,9 +150,9 @@ function createDepthSprite(text: string): { sprite: THREE.Sprite; texture: THREE
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.needsUpdate = true;
-  const material = new THREE.SpriteMaterial({ map: texture, transparent: true });
+  const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false });
   const sprite = new THREE.Sprite(material);
-  sprite.scale.set(2.8, 0.7, 1);
+  sprite.scale.set(2.4, 0.6, 1);
   return { sprite, texture, material };
 }
 
@@ -191,10 +192,51 @@ function createFormationSprite(
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.needsUpdate = true;
-  const material = new THREE.SpriteMaterial({ map: texture, transparent: true });
+  const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false });
   const sprite = new THREE.Sprite(material);
-  sprite.scale.set(4.1, 0.75, 1);
+  sprite.scale.set(3.5, 0.64, 1);
   return { sprite, texture, material };
+}
+
+/** Generates a tiled procedural sedimentary bedding & sandstone micro-grain bump texture. */
+function createLithologyBumpTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+    // Deterministic LCG for crisp repeatable sedimentary micro-grain + horizontal laminations
+    let seed = 1337;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let y = 0; y < size; y++) {
+      // Subtle horizontal sedimentary bedding bands
+      const band =
+        Math.sin((y / size) * Math.PI * 16) * 20 +
+        Math.sin((y / size) * Math.PI * 44) * 10;
+      for (let x = 0; x < size; x++) {
+        const grain = (rand() - 0.5) * 42;
+        const v = Math.max(0, Math.min(255, Math.round(128 + band + grain)));
+        const idx = (y * size + x) * 4;
+        data[idx] = v;
+        data[idx + 1] = v;
+        data[idx + 2] = v;
+        data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 10);
+  tex.needsUpdate = true;
+  return tex;
 }
 
 export function Borehole3DViewer({
@@ -211,9 +253,14 @@ export function Borehole3DViewer({
   compact = false,
 }: Borehole3DViewerProps) {
   const mountRef = useRef<HTMLDivElement>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const slicerGroupRef = useRef<THREE.Group | null>(null);
+  const compassRoseRef = useRef<HTMLDivElement | null>(null);
+  const scrollThumbRef = useRef<HTMLDivElement | null>(null);
+  const savedCameraPoseRef = useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
   const autoRotateRef = useRef<boolean>(true);
   const interactionModeRef = useRef<"ORBIT" | "PAN">("ORBIT");
   const cameraAnimRef = useRef<{
@@ -364,7 +411,7 @@ export function Borehole3DViewer({
         useCaliperMesh: useCaliperMesh && Boolean(caliCurveKey),
         clipStartDepth,
         clipEndDepth,
-        maxRings: 360,
+        maxRings: 220,
       }),
     [
       depthArr,
@@ -614,7 +661,11 @@ export function Borehole3DViewer({
 
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: true,
+        powerPreference: "high-performance",
+      });
     } catch {
       queueMicrotask(() => {
         setWebglError("WebGL 3D context is unavailable in this browser environment.");
@@ -626,29 +677,41 @@ export function Borehole3DViewer({
     const width = container.clientWidth || 640;
     const height = container.clientHeight || 580;
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.1;
 
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
+    rendererRef.current = renderer;
 
     const scene = new THREE.Scene();
+    sceneRef.current = scene;
 
-    const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 220);
-    camera.position.set(12, 4, 18);
+    const camera = new THREE.PerspectiveCamera(42, width / height, 0.35, 160);
+    if (savedCameraPoseRef.current) {
+      camera.position.copy(savedCameraPoseRef.current.pos);
+    } else {
+      camera.position.set(12, 4, 18);
+    }
     cameraRef.current = camera;
 
     const controls = new OrbitControls(camera, renderer.domElement);
+    if (savedCameraPoseRef.current) {
+      controls.target.copy(savedCameraPoseRef.current.target);
+    }
     controls.enableDamping = true;
-    controls.dampingFactor = 0.06;
+    controls.dampingFactor = 0.07;
     controls.screenSpacePanning = true;
     controls.enablePan = true;
-    controls.panSpeed = 1.25;
-    controls.zoomSpeed = 1.15;
-    controls.minDistance = 2.0;
-    controls.maxDistance = 48;
+    controls.rotateSpeed = 0.9;
+    controls.panSpeed = 1.2;
+    controls.zoomSpeed = 1.0;
+    controls.minDistance = 2.6;
+    controls.maxDistance = 46;
+    controls.minPolarAngle = 0.05;
+    controls.maxPolarAngle = Math.PI - 0.05;
     controls.autoRotate = autoRotateRef.current;
     controls.autoRotateSpeed = 1.0;
     controls.mouseButtons.LEFT =
@@ -656,6 +719,7 @@ export function Borehole3DViewer({
     controls.mouseButtons.RIGHT = THREE.MOUSE.PAN;
     controls.touches.ONE =
       interactionModeRef.current === "PAN" ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
+    controls.update();
     controlsRef.current = controls;
 
     // Cancel automatic camera fly-to whenever the user manually grabs/scrolls
@@ -664,12 +728,12 @@ export function Borehole3DViewer({
     };
     controls.addEventListener("start", handleControlsStart);
 
-    // Shift + Wheel scrolls smoothly up/down along the borehole depth axis (without changing zoom)
+    // Wheel handler: always cancel active fly-to on zoom; Shift + Wheel pans vertically along depth
     const handleShiftWheelPan = (e: WheelEvent) => {
+      cameraAnimRef.current.active = false;
       if (!e.shiftKey) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      cameraAnimRef.current.active = false;
       const dist = camera.position.distanceTo(controls.target);
       const panStep = (e.deltaY > 0 ? -1 : 1) * Math.max(0.35, dist * 0.065);
       const nextY = Math.max(
@@ -703,6 +767,7 @@ export function Borehole3DViewer({
     const vertexCount = numRings * stride;
     const positions = new Float32Array(vertexCount * 3);
     const colors = new Float32Array(vertexCount * 3);
+    const uvs = new Float32Array(vertexCount * 2);
     const indices: number[] = [];
 
     // In 90° Cutaway Mode, sweep 270° starting at +45° so the open wedge faces the default Iso camera
@@ -711,7 +776,8 @@ export function Borehole3DViewer({
 
     for (let r = 0; r < numRings; r++) {
       const sample = ringSamples[r];
-      const y = CYLINDER_HEIGHT / 2 - (r / (numRings - 1)) * CYLINDER_HEIGHT;
+      const vCoord = r / Math.max(1, numRings - 1);
+      const y = CYLINDER_HEIGHT / 2 - vCoord * CYLINDER_HEIGHT;
       const rad = sample.radius;
       const [cr, cg, cb] =
         sample.normalizedAttr < 0
@@ -719,7 +785,8 @@ export function Borehole3DViewer({
           : sampleColorMap(sample.normalizedAttr, activePalette);
 
       for (let s = 0; s <= RADIAL_SEGMENTS; s++) {
-        const theta = thetaStart + (s / RADIAL_SEGMENTS) * thetaSweep;
+        const uCoord = s / RADIAL_SEGMENTS;
+        const theta = thetaStart + uCoord * thetaSweep;
         const idx = r * stride + s;
         positions[idx * 3] = sample.centerX + Math.cos(theta) * rad;
         positions[idx * 3 + 1] = y;
@@ -728,6 +795,9 @@ export function Borehole3DViewer({
         colors[idx * 3] = cr;
         colors[idx * 3 + 1] = cg;
         colors[idx * 3 + 2] = cb;
+
+        uvs[idx * 2] = uCoord;
+        uvs[idx * 2 + 1] = vCoord;
       }
     }
 
@@ -745,18 +815,25 @@ export function Borehole3DViewer({
     const boreholeGeo = new THREE.BufferGeometry();
     boreholeGeo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
     boreholeGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    boreholeGeo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
     boreholeGeo.setIndex(indices);
     boreholeGeo.computeVertexNormals();
 
+    const lithoBumpTex = createLithologyBumpTexture();
     const boreholeMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.42,
-      metalness: 0.12,
-      side: THREE.DoubleSide,
+      bumpMap: lithoBumpTex,
+      bumpScale: 0.085,
+      roughness: 0.52,
+      metalness: 0.1,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
+      side: cutawayMode ? THREE.DoubleSide : THREE.FrontSide,
     });
     const boreholeMesh = new THREE.Mesh(boreholeGeo, boreholeMat);
     scene.add(boreholeMesh);
-    disposables.push(boreholeGeo, boreholeMat);
+    disposables.push(boreholeGeo, boreholeMat, lithoBumpTex);
 
     // --- 1b. Cutaway Cross-Section Inner Borehole Cavity & Radial Cut Walls ---
     if (cutawayMode) {
@@ -992,13 +1069,15 @@ export function Borehole3DViewer({
 
     // --- 5. 3D Anomaly Hazard Halo Rings (Hoverable & Clickable) ---
     const anomalyMeshes: THREE.Mesh[] = [];
+    let critMatRef: THREE.MeshBasicMaterial | null = null;
     if (showAnomalies && anomalies.length > 0) {
       const visibleAnoms = anomalies
         .filter((a) => a.depthStart >= winMinDepth && a.depthStart <= winMaxDepth)
         .slice(0, 40);
-      const haloGeo = new THREE.TorusGeometry(BASE_RADIUS * radiusScale * 1.48, 0.065, 12, 40);
-      const critMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.88 });
-      const warnMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.78 });
+      const haloGeo = new THREE.TorusGeometry(BASE_RADIUS * radiusScale * 1.48, 0.065, 8, 24);
+      const critMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.9 });
+      const warnMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.8 });
+      critMatRef = critMat;
       disposables.push(haloGeo, critMat, warnMat);
 
       for (const a of visibleAnoms) {
@@ -1196,7 +1275,6 @@ export function Borehole3DViewer({
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
     let downPos = { x: 0, y: 0 };
-    let isDragging = false;
     let hoveredHaloMesh: THREE.Mesh | null = null;
     let hoverRafId = 0;
 
@@ -1207,16 +1285,28 @@ export function Borehole3DViewer({
       }
     };
 
+    let lastHoverKey: string | null = null;
+
+    const clearHoverState = () => {
+      hoverRing.visible = false;
+      resetHoveredHalo();
+      controls.autoRotate = autoRotateRef.current;
+      if (lastHoverKey !== null) {
+        lastHoverKey = null;
+        setHoverInfo(null);
+      }
+    };
+
     const handlePointerDown = (e: PointerEvent) => {
       downPos = { x: e.clientX, y: e.clientY };
-      isDragging = true;
     };
 
     const handlePointerMove = (e: PointerEvent) => {
-      if (isDragging && Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 5) {
-        hoverRing.visible = false;
-        resetHoveredHalo();
-        setHoverInfo(null);
+      // Skip raycasting only while actively dragging with a mouse button pressed
+      if (e.buttons !== 0) {
+        if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 5) {
+          clearHoverState();
+        }
         return;
       }
 
@@ -1225,26 +1315,29 @@ export function Borehole3DViewer({
       const clientY = e.clientY;
       hoverRafId = requestAnimationFrame(() => {
         hoverRafId = 0;
+
         const rect = renderer.domElement.getBoundingClientRect();
         pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
         pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
         raycaster.setFromCamera(pointer, camera);
 
-        // Priority 1: Direct hover on 3D Anomaly Halo Rings
+        // Priority 1: Direct hover on 3D Anomaly Halo Rings (no geometry scaling so cursor never bounces off)
         const anomHits = anomalyMeshes.length > 0 ? raycaster.intersectObjects(anomalyMeshes, false) : [];
         if (anomHits.length > 0) {
           const mesh = anomHits[0].object as THREE.Mesh;
-          if (hoveredHaloMesh && hoveredHaloMesh !== mesh) {
-            hoveredHaloMesh.scale.setScalar(1.0);
-          }
-          mesh.scale.setScalar(1.16);
           hoveredHaloMesh = mesh;
+          controls.autoRotate = false;
 
           const anom = mesh.userData.anomaly as NonNullable<Borehole3DViewerProps["anomalies"]>[number];
           const rIdx = mesh.userData.ringIdx as number;
           const ring = ringSamples[rIdx];
           hoverRing.visible = true;
           hoverRing.position.set(ring.centerX, mesh.userData.ringY as number, ring.centerZ);
+          renderer.domElement.style.cursor = "pointer";
+
+          const hoverKey = `anom:${rIdx}:${anom.id || anom.depthStart}`;
+          if (lastHoverKey === hoverKey) return;
+          lastHoverKey = hoverKey;
 
           const classification = classifyFormationAtDepth({
             grVal: ring.grVal,
@@ -1257,7 +1350,6 @@ export function Borehole3DViewer({
           const overlapping = anomalies.filter(
             (a) => ring.depth >= a.depthStart - 2 && ring.depth <= (a.depthEnd ?? a.depthStart) + 2
           );
-          renderer.domElement.style.cursor = "pointer";
           setHoverInfo({
             x: clientX - rect.left,
             y: clientY - rect.top,
@@ -1283,6 +1375,12 @@ export function Borehole3DViewer({
 
           hoverRing.visible = true;
           hoverRing.position.set(ring.centerX, hitY, ring.centerZ);
+          controls.autoRotate = false;
+          renderer.domElement.style.cursor = "crosshair";
+
+          const hoverKey = `ring:${rIdx}`;
+          if (lastHoverKey === hoverKey) return;
+          lastHoverKey = hoverKey;
 
           const classification = classifyFormationAtDepth({
             grVal: ring.grVal,
@@ -1296,7 +1394,6 @@ export function Borehole3DViewer({
             (a) => ring.depth >= a.depthStart - 2 && ring.depth <= (a.depthEnd ?? a.depthStart) + 2
           );
 
-          renderer.domElement.style.cursor = "crosshair";
           setHoverInfo({
             x: clientX - rect.left,
             y: clientY - rect.top,
@@ -1308,22 +1405,17 @@ export function Borehole3DViewer({
             overlappingAnomalies: overlapping,
           });
         } else {
-          hoverRing.visible = false;
-          renderer.domElement.style.cursor = "grab";
-          setHoverInfo(null);
+          renderer.domElement.style.cursor = interactionModeRef.current === "PAN" ? "move" : "grab";
+          clearHoverState();
         }
       });
     };
 
     const handlePointerLeave = () => {
-      isDragging = false;
-      hoverRing.visible = false;
-      resetHoveredHalo();
-      setHoverInfo(null);
+      clearHoverState();
     };
 
     const handlePointerUp = (e: PointerEvent) => {
-      isDragging = false;
       const dist = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
       if (dist > 6) return; // ignore orbit drags
       const rect = renderer.domElement.getBoundingClientRect();
@@ -1342,18 +1434,18 @@ export function Borehole3DViewer({
         setSlicePercent(pct);
         setAutoRotate(false);
 
-        // Smoothly center and zoom camera right onto the clicked anomaly halo
+        // Smoothly center and zoom camera closely onto the clicked anomaly halo
         const newTarget = new THREE.Vector3(ring.centerX, mesh.userData.ringY as number, ring.centerZ);
         const curOffset = camera.position.clone().sub(controls.target);
         const horiz = new THREE.Vector3(curOffset.x, 0, curOffset.z);
         if (horiz.lengthSq() < 0.01) horiz.set(0.55, 0, 0.83);
         horiz.normalize();
-        const focusDist = Math.min(curOffset.length(), 6.8);
+        const focusDist = Math.min(curOffset.length(), 4.8);
         cameraAnimRef.current = {
           active: true,
           targetPos: newTarget,
           camPos: newTarget.clone().add(
-            new THREE.Vector3(horiz.x * focusDist * 0.96, focusDist * 0.2, horiz.z * focusDist * 0.96)
+            new THREE.Vector3(horiz.x * focusDist * 0.97, focusDist * 0.16, horiz.z * focusDist * 0.97)
           ),
         };
 
@@ -1366,8 +1458,27 @@ export function Borehole3DViewer({
       if (hits.length > 0) {
         const hitY = hits[0].point.y;
         const pct = Math.max(0, Math.min(100, ((CYLINDER_HEIGHT / 2 - hitY) / CYLINDER_HEIGHT) * 100));
+        const rIdx = Math.min(numRings - 1, Math.max(0, Math.round((pct / 100) * (numRings - 1))));
+        const ring = ringSamples[rIdx];
         setSlicePercent(pct);
+        setAutoRotate(false);
         const resolvedDepth = winMinDepth + (pct / 100) * winSpan;
+
+        // Smoothly center & zoom focus onto the clicked borehole depth horizon
+        const newTarget = new THREE.Vector3(ring.centerX, hitY, ring.centerZ);
+        const curOffset = camera.position.clone().sub(controls.target);
+        const horiz = new THREE.Vector3(curOffset.x, 0, curOffset.z);
+        if (horiz.lengthSq() < 0.01) horiz.set(0.55, 0, 0.83);
+        horiz.normalize();
+        const focusDist = Math.min(curOffset.length(), 8.8);
+        cameraAnimRef.current = {
+          active: true,
+          targetPos: newTarget,
+          camPos: newTarget.clone().add(
+            new THREE.Vector3(horiz.x * focusDist * 0.96, focusDist * 0.18, horiz.z * focusDist * 0.96)
+          ),
+        };
+
         onDepthSelectRef.current?.(resolvedDepth);
 
         // If user clicked directly on an anomalous interval on the borehole, also highlight it
@@ -1435,25 +1546,49 @@ export function Borehole3DViewer({
     let lastReportedPct = 50;
     const minTargetY = -CYLINDER_HEIGHT / 2 - 0.8;
     const maxTargetY = CYLINDER_HEIGHT / 2 + 0.8;
+    const startTimeMs = performance.now();
 
     const animate = () => {
       animId = requestAnimationFrame(animate);
 
-      // Smoothly interpolate camera & target during fly-to / zoom-to-anomaly animations
+      // Gentle opacity glow pulse on CRITICAL anomaly halos (never scales geometry under cursor)
+      if (critMatRef) {
+        const elapsedSec = (performance.now() - startTimeMs) * 0.001;
+        critMatRef.opacity = 0.72 + 0.24 * Math.sin(elapsedSec * 4.0);
+      }
+
+      // Smoothly interpolate camera & target during fly-to / preset transitions while keeping
+      // OrbitControls' internal spherical coordinates 100% in sync so user grabs respond on frame 1
       if (cameraAnimRef.current.active) {
-        camera.position.lerp(cameraAnimRef.current.camPos, 0.12);
-        controls.target.lerp(cameraAnimRef.current.targetPos, 0.12);
+        camera.position.lerp(cameraAnimRef.current.camPos, 0.16);
+        controls.target.lerp(cameraAnimRef.current.targetPos, 0.16);
+        controls.enableDamping = false;
+        controls.update();
+        controls.enableDamping = true;
         if (
-          camera.position.distanceTo(cameraAnimRef.current.camPos) < 0.04 &&
-          controls.target.distanceTo(cameraAnimRef.current.targetPos) < 0.04
+          camera.position.distanceTo(cameraAnimRef.current.camPos) < 0.06 &&
+          controls.target.distanceTo(cameraAnimRef.current.targetPos) < 0.06
         ) {
           camera.position.copy(cameraAnimRef.current.camPos);
           controls.target.copy(cameraAnimRef.current.targetPos);
           cameraAnimRef.current.active = false;
+          controls.enableDamping = false;
+          controls.update();
+          controls.enableDamping = true;
         }
+      } else {
+        controls.update();
       }
 
-      controls.update();
+      // Sync live 3D North Compass Rose rotation directly via DOM transform (zero React re-renders)
+      if (compassRoseRef.current) {
+        const azimuthRad = Math.atan2(
+          camera.position.x - controls.target.x,
+          camera.position.z - controls.target.z
+        );
+        const deg = (azimuthRad * 180) / Math.PI;
+        compassRoseRef.current.style.transform = `rotate(${deg.toFixed(1)}deg)`;
+      }
 
       // Keep vertical pan target within the borehole top-to-bottom span so the well never disappears
       if (controls.target.y < minTargetY) {
@@ -1466,14 +1601,16 @@ export function Borehole3DViewer({
         camera.position.y += diff;
       }
 
-      // Sync vertical scrollbar thumb with live 3D camera target depth
+      // Sync vertical scrollbar thumb directly via DOM transform (zero React re-renders during orbit/pan)
       const currentPct = Math.max(
         0,
         Math.min(100, ((CYLINDER_HEIGHT / 2 - controls.target.y) / CYLINDER_HEIGHT) * 100)
       );
-      if (Math.abs(currentPct - lastReportedPct) > 0.6) {
+      if (Math.abs(currentPct - lastReportedPct) > 0.25) {
         lastReportedPct = currentPct;
-        setCameraDepthPct(currentPct);
+        if (scrollThumbRef.current) {
+          scrollThumbRef.current.style.top = `${currentPct.toFixed(2)}%`;
+        }
       }
 
       renderer.render(scene, camera);
@@ -1481,6 +1618,11 @@ export function Borehole3DViewer({
     animate();
 
     return () => {
+      // Preserve user's exact camera & orbit target across scene updates so view never resets to default
+      savedCameraPoseRef.current = {
+        pos: camera.position.clone(),
+        target: controls.target.clone(),
+      };
       cancelAnimationFrame(animId);
       if (hoverRafId) cancelAnimationFrame(hoverRafId);
       controls.removeEventListener("start", handleControlsStart);
@@ -1497,6 +1639,8 @@ export function Borehole3DViewer({
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
       }
+      rendererRef.current = null;
+      sceneRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -1531,14 +1675,75 @@ export function Borehole3DViewer({
         ? new THREE.Vector3(12, 4, 18)
         : preset === "SIDE"
           ? new THREE.Vector3(0, 0, 22)
-          : new THREE.Vector3(0, 22, 2);
+          : new THREE.Vector3(0, 19, 4.5);
 
+    if (preset === "TOP" || preset === "SIDE") {
+      setAutoRotate(false);
+    }
+    savedCameraPoseRef.current = { pos: camPos.clone(), target: targetPos.clone() };
     cameraAnimRef.current = {
       active: true,
       targetPos,
       camPos,
     };
     setCameraDepthPct(50);
+  };
+
+  /** Captures a crisp PNG snapshot of the current 3D borehole angle with WellQC+ telemetry watermark */
+  const handleExportSnapshot = () => {
+    const renderer = rendererRef.current;
+    const scene = sceneRef.current;
+    const camera = cameraRef.current;
+    if (!renderer || !scene || !camera) return;
+
+    renderer.render(scene, camera);
+    const glCanvas = renderer.domElement;
+    const out = document.createElement("canvas");
+    out.width = glCanvas.width;
+    out.height = glCanvas.height;
+    const ctx = out.getContext("2d");
+    if (!ctx) return;
+
+    // Dark studio backdrop gradient
+    const bg = ctx.createLinearGradient(0, 0, 0, out.height);
+    bg.addColorStop(0, "#020617");
+    bg.addColorStop(0.5, "#0f172a");
+    bg.addColorStop(1, "#020617");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(glCanvas, 0, 0);
+
+    // Sleek WellQC+ telemetry header stamp
+    const pad = Math.round(out.width * 0.025);
+    const fontSize = Math.max(14, Math.round(out.width * 0.016));
+    ctx.fillStyle = "rgba(2, 6, 23, 0.82)";
+    ctx.strokeStyle = "rgba(34, 211, 238, 0.45)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(pad, pad, Math.min(out.width - pad * 2, fontSize * 28), fontSize * 3.4, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#22d3ee";
+    ctx.font = `bold ${fontSize}px monospace`;
+    ctx.fillText(`WellQC+ 3D Borehole — ${wellName}`, pad + 14, pad + fontSize * 1.45);
+    ctx.fillStyle = "#cbd5e1";
+    ctx.font = `${Math.round(fontSize * 0.82)}px monospace`;
+    ctx.fillText(
+      `Curve: ${resolvedCurveKey} (${activePalette})  |  Window: ${winMinDepth.toFixed(0)}–${winMaxDepth.toFixed(0)} ${depthUnit}${
+        netPayData.intervals.length > 0
+          ? `  |  Net Pay: ${netPayData.totalThickness.toFixed(1)} ${depthUnit}`
+          : ""
+      }`,
+      pad + 14,
+      pad + fontSize * 2.7
+    );
+
+    const link = document.createElement("a");
+    const safeName = wellName.replace(/[^a-zA-Z0-9_-]+/g, "_");
+    link.download = `${safeName}_3D_Borehole.png`;
+    link.href = out.toDataURL("image/png");
+    link.click();
   };
 
   if (curveKeys.length === 0 || depthArr.length < 2) {
@@ -1604,6 +1809,15 @@ export function Borehole3DViewer({
           </button>
           <button
             type="button"
+            onClick={handleExportSnapshot}
+            className="px-2 py-1 rounded-lg bg-wellqc-card border border-wellqc-border text-cyan-300 hover:text-white hover:border-cyan-500/50 transition-colors flex items-center gap-1 cursor-pointer"
+            title="Download high-resolution 3D PNG snapshot"
+          >
+            <Camera className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Snapshot</span>
+          </button>
+          <button
+            type="button"
             onClick={() => {
               setCameraPreset("ISO");
               setRadiusScale(1.0);
@@ -1639,7 +1853,7 @@ export function Borehole3DViewer({
           ) : (
             <div
               ref={mountRef}
-              className={`w-full h-full touch-none ${
+              className={`w-full h-full touch-none overscroll-contain ${
                 compact
                   ? "min-h-[360px] sm:min-h-[420px]"
                   : "min-h-[420px] sm:min-h-[560px] lg:min-h-[650px]"
@@ -1733,6 +1947,37 @@ export function Borehole3DViewer({
             </button>
           </div>
 
+          {/* Live Rotating 3D North Compass Rose (Click to align facing North) */}
+          <button
+            type="button"
+            onClick={() => setCameraPreset("SIDE")}
+            title="Live 3D Azimuth Compass — Click to align facing North"
+            aria-label="Align camera to North"
+            className="absolute top-14 right-12 z-20 w-10 h-10 rounded-full bg-slate-950/88 backdrop-blur-md border border-slate-700/80 hover:border-cyan-400/70 shadow-xl flex items-center justify-center cursor-pointer transition-colors"
+          >
+            <div
+              ref={compassRoseRef}
+              className="relative w-8 h-8 flex items-center justify-center will-change-transform"
+            >
+              <span className="absolute -top-0.5 text-[8px] font-mono font-black text-rose-400 leading-none">
+                N
+              </span>
+              <span className="absolute -bottom-0.5 text-[7px] font-mono font-bold text-slate-500 leading-none">
+                S
+              </span>
+              <span className="absolute right-0 text-[7px] font-mono font-bold text-slate-500 leading-none">
+                E
+              </span>
+              <span className="absolute left-0 text-[7px] font-mono font-bold text-slate-500 leading-none">
+                W
+              </span>
+              <svg viewBox="0 0 24 24" className="w-4 h-4">
+                <polygon points="12,3 15,12 12,10 9,12" fill="#f43f5e" />
+                <polygon points="12,21 9,12 12,14 15,12" fill="#64748b" />
+              </svg>
+            </div>
+          </button>
+
           {/* Right-Edge Interactive Borehole Vertical Depth Scrollbar & Anomaly Minimap */}
           <div className="absolute top-3 bottom-3 right-2 sm:right-2.5 z-20 w-8 sm:w-7 flex flex-col items-center justify-between bg-slate-950/85 backdrop-blur-md border border-slate-800 rounded-xl py-2 px-1 select-none shadow-xl">
             <button
@@ -1792,8 +2037,9 @@ export function Borehole3DViewer({
 
                 {/* Active Camera Viewport Thumb */}
                 <div
+                  ref={scrollThumbRef}
                   style={{ top: `${cameraDepthPct}%` }}
-                  className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-cyan-400 border-2 border-slate-950 shadow-[0_0_10px_rgba(34,211,238,0.9)] pointer-events-none transition-[top] duration-75"
+                  className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-cyan-400 border-2 border-slate-950 shadow-[0_0_10px_rgba(34,211,238,0.9)] pointer-events-none"
                 />
               </div>
             </div>

@@ -54,6 +54,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           return;
         }
 
+        // Enterprise License Enforcement: redirect unlicensed non-admin accounts to /pricing
+        const normalizedTier = (user.tier || "").toUpperCase();
+        const normalizedRole = (user.role || "").toUpperCase();
+        const isLicensedAccount =
+          normalizedRole === "ADMIN" ||
+          ["PRO", "TEAM", "ENTERPRISE"].includes(normalizedTier);
+        if (
+          !isLicensedAccount &&
+          pathname !== "/pricing" &&
+          pathname !== "/profile" &&
+          pathname !== "/nda"
+        ) {
+          router.replace("/pricing?license=required");
+          return;
+        }
+
         // Multi-tenant isolation: if a different account is active, clear local workspaces
         try {
           const lastUserId = localStorage.getItem("wellqc_active_user_id");

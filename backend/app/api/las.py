@@ -82,29 +82,15 @@ def check_limit(
 ):
     tier = (current_user.tier or "FREE").upper()
     role = normalize_role(current_user.role)
-    if tier != "FREE" or role == "ADMIN":
-        return {
-            "allowed": True,
-            "tier": tier,
-            "freeChecksUsed": current_user.freeChecksUsed or 0,
-            "maxFreeChecks": 3,
-            "remainingChecks": None,
-            "limitReached": False,
-        }
-
-    uploaded_count = db.query(LASFile).filter(
-        (LASFile.ownerId == current_user.id) | (LASFile.uploadedById == current_user.id)
-    ).count()
-    checks_used = max(current_user.freeChecksUsed or 0, uploaded_count)
-    allowed = checks_used < 3
-
+    is_licensed = tier in ("PRO", "TEAM", "ENTERPRISE") or role == "ADMIN"
     return {
-        "allowed": allowed,
+        "allowed": is_licensed,
         "tier": tier,
-        "freeChecksUsed": checks_used,
-        "maxFreeChecks": 3,
-        "remainingChecks": max(0, 3 - checks_used),
-        "limitReached": not allowed,
+        "freeChecksUsed": 0,
+        "maxFreeChecks": 0,
+        "remainingChecks": None if is_licensed else 0,
+        "limitReached": not is_licensed,
+        "licenseRequired": not is_licensed,
     }
 
 
@@ -115,27 +101,14 @@ def get_check_status(
 ):
     tier = (current_user.tier or "FREE").upper()
     role = normalize_role(current_user.role)
-    if tier != "FREE" or role == "ADMIN":
-        return {
-            "tier": tier,
-            "freeChecksUsed": current_user.freeChecksUsed or 0,
-            "maxFreeChecks": 3,
-            "remainingChecks": None,
-            "limitReached": False,
-        }
-
-    uploaded_count = db.query(LASFile).filter(
-        (LASFile.ownerId == current_user.id) | (LASFile.uploadedById == current_user.id)
-    ).count()
-    checks_used = max(current_user.freeChecksUsed or 0, uploaded_count)
-    limit_reached = checks_used >= 3
-
+    is_licensed = tier in ("PRO", "TEAM", "ENTERPRISE") or role == "ADMIN"
     return {
         "tier": tier,
-        "freeChecksUsed": checks_used,
-        "maxFreeChecks": 3,
-        "remainingChecks": max(0, 3 - checks_used),
-        "limitReached": limit_reached,
+        "freeChecksUsed": 0,
+        "maxFreeChecks": 0,
+        "remainingChecks": None if is_licensed else 0,
+        "limitReached": not is_licensed,
+        "licenseRequired": not is_licensed,
     }
 
 
@@ -284,16 +257,11 @@ def handle_las(
 
     tier = (user.tier or "FREE").upper()
     role = normalize_role(user.role)
-    if tier == "FREE" and role != "ADMIN":
-        uploaded_count = db.query(LASFile).filter(
-            (LASFile.ownerId == user.id) | (LASFile.uploadedById == user.id)
-        ).count()
-        checks_used = max(user.freeChecksUsed or 0, uploaded_count)
-        if checks_used >= 3:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Free tier limit reached: Free accounts cannot upload more than 3 LAS files. Please upgrade to WellQC Pro for unlimited uploads.",
-            )
+    if tier not in ("PRO", "TEAM", "ENTERPRISE") and role != "ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail="An active WellQC+ Professional, Team Workspace, or Enterprise license is required to ingest LAS files. Visit /pricing to activate your license.",
+        )
 
     return commit_las_file_transaction(
         db=db,
@@ -629,25 +597,19 @@ async def _run_batch(
         content   = (item.content or "").strip()
         file_name = (item.fileName or "").strip() or "uploaded-well-log.las"
 
-        # ── 1. Freemium cap check ──────────────────────────────────────────
+        # ── 1. Active License Check ────────────────────────────────────────
         tier = (user.tier or "FREE").upper()
         role = normalize_role(user.role)
-        if tier == "FREE" and role != "ADMIN":
-            from backend.app.models.models import LASFile as _LASFile
-            uploaded_count = db.query(_LASFile).filter(
-                (_LASFile.ownerId == user.id) | (_LASFile.uploadedById == user.id)
-            ).count()
-            checks_used = max(user.freeChecksUsed or 0, uploaded_count)
-            if checks_used >= 3:
-                await job_store.push_event(job_id, {
-                    "type":      "file_error",
-                    "index":     file_index,
-                    "total":     total,
-                    "fileName":  file_name,
-                    "error":     "Free tier limit reached (3 files). Upgrade to WellQC Pro.",
-                    "limitHit":  True,
-                })
-                continue
+        if tier not in ("PRO", "TEAM", "ENTERPRISE") and role != "ADMIN":
+            await job_store.push_event(job_id, {
+                "type":      "file_error",
+                "index":     file_index,
+                "total":     total,
+                "fileName":  file_name,
+                "error":     "Active WellQC+ license required. Visit /pricing to activate your workstation.",
+                "limitHit":  True,
+            })
+            continue
 
         # ── 2. Notify: starting ───────────────────────────────────────────
         await job_store.push_event(job_id, {

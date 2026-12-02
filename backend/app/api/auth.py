@@ -16,7 +16,7 @@ from backend.app.core.security import (
     read_password_reset_token,
     normalize_role,
 )
-from backend.app.models.models import User, ActivityLog, ClientInvite, Organization
+from backend.app.models.models import User, ActivityLog, ClientInvite, Organization, PaymentTransaction
 from backend.app.core.tenancy import (
     get_or_create_organization,
     is_org_schema_ready,
@@ -272,13 +272,33 @@ def register(req: RegisterRequest, response: Response, request: Request, db: Ses
             existing_members = db.query(User).filter(User.organizationId == org.id).count()
             org_role = "ORG_ADMIN" if existing_members == 0 else "MEMBER"
 
+    # Invited users/companies must complete payment before unlocking upload/workstation tier,
+    # unless they are joining an Organization that already has a settled Paystack payment.
+    assigned_tier = "FREE"
+    if invite and org_id and is_org_schema_ready():
+        org_member_ids = [
+            uid for (uid,) in db.query(User.id).filter(User.organizationId == org_id).all()
+        ]
+        if org_member_ids:
+            has_paid_org = (
+                db.query(PaymentTransaction)
+                .filter(
+                    PaymentTransaction.userId.in_(org_member_ids),
+                    PaymentTransaction.status == "SUCCESS",
+                )
+                .first()
+                is not None
+            )
+            if has_paid_org:
+                assigned_tier = (invite.planTier or "TEAM").upper()
+
     new_user_kwargs = dict(
         name=safe_name,
         email=safe_email,
         passwordHash=hash_password(req.password),
         role=safe_role,
         department=invite.company if invite else None,
-        tier=invite.planTier if invite else "FREE",
+        tier=assigned_tier,
         ndaAcceptedAt=now,
         isEmailVerified=is_verified,
         emailVerifiedAt=now if is_verified else None,

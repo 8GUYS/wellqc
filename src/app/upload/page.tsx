@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/layout/app-shell";
 import { useCurrentUser } from "@/components/layout/user-context";
 import { ParsedLAS } from "@/lib/las/parser";
@@ -115,6 +116,7 @@ function getInitialUploadWorkspace(): UploadWorkspaceState {
 }
 
 function LASUploadWorkspace() {
+  const router = useRouter();
   const isHydratedRef = useRef(false);
   const currentUser = useCurrentUser();
 
@@ -402,7 +404,7 @@ function LASUploadWorkspace() {
 
     if (!response.ok || !result?.well) {
       if (response.status === 402 || response.status === 403) {
-        setUpgradeModalOpen(true);
+        router.push("/pricing?license=required");
       }
       const errDetail =
         (typeof result?.detail === "string" && result.detail) ||
@@ -416,10 +418,7 @@ function LASUploadWorkspace() {
 
   const queueFiles = async (files: File[]) => {
     if (isUnlicensed) {
-      setSaveError(
-        "An active WellQC+ commercial license is required to upload and ingest LAS well logs. Activate a Professional or Team Workspace license to continue."
-      );
-      setUpgradeModalOpen(true);
+      router.push("/pricing?license=required");
       return;
     }
 

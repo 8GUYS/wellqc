@@ -53,6 +53,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           !isLicensedAccount &&
           pathname !== "/pricing" &&
           pathname !== "/profile" &&
+          pathname !== "/upload" &&
           pathname !== "/nda"
         ) {
           router.replace("/pricing?license=required");

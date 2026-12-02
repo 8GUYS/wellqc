@@ -53,6 +53,18 @@ def _get_auth_client(role="PETROPHYSICIST"):
         verify_resp = client.get(f"/api/auth/verify-email?token={verification_token}")
         assert verify_resp.status_code == 200
 
+    from backend.app.core.database import SessionLocal
+    from backend.app.models.models import User
+
+    db = SessionLocal()
+    try:
+        user_obj = db.query(User).filter(User.email == email).first()
+        if user_obj:
+            user_obj.tier = "PRO"
+            db.commit()
+    finally:
+        db.close()
+
     login_resp = client.post(
         "/api/auth/login",
         json={"email": email, "password": pwd},

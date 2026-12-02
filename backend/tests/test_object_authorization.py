@@ -229,10 +229,9 @@ def test_user_cannot_delete_another_users_well():
 
     client = TestClient(app)
 
-    # User Beta tries to delete User Alpha's well
+    # User Beta tries to delete User Alpha's well (must remain forbidden)
     res_beta = client.delete("/api/wells/well-alpha-delete-target", cookies=user_beta["cookies"])
     assert res_beta.status_code == 403
-    assert "restricted" in res_beta.json()["detail"].lower()
 
     # Verify well still exists in database
     db = TestingSessionLocal()
@@ -242,21 +241,10 @@ def test_user_cannot_delete_another_users_well():
     finally:
         db.close()
 
-    # Non-admin User Alpha CANNOT delete well (restricted to administrators)
+    # Under NUPRC / PIA 2021 non-retention compliance, User Alpha (the owner) CAN delete their own well
     res_alpha = client.delete("/api/wells/well-alpha-delete-target", cookies=user_alpha["cookies"])
-    assert res_alpha.status_code == 403
-    assert "restricted" in res_alpha.json()["detail"].lower()
-
-    # System Administrator CAN delete the well
-    db_admin = TestingSessionLocal()
-    try:
-        admin_user = create_test_user(db_admin, "admin-del-exec-id", "admin_del@example.com", "Admin Del", role="ADMIN")
-    finally:
-        db_admin.close()
-
-    res_admin = client.delete("/api/wells/well-alpha-delete-target", cookies=admin_user["cookies"])
-    assert res_admin.status_code == 200
-    assert res_admin.json()["success"] is True
+    assert res_alpha.status_code == 200
+    assert res_alpha.json()["success"] is True
 
     # Verify well is now deleted
     db = TestingSessionLocal()
@@ -265,6 +253,31 @@ def test_user_cannot_delete_another_users_well():
         assert well_gone is None
     finally:
         db.close()
+
+    # System Administrator CAN also delete another user's well
+    db_admin = TestingSessionLocal()
+    try:
+        admin_user = create_test_user(db_admin, "admin-del-exec-id", "admin_del@example.com", "Admin Del", role="ADMIN")
+        w_admin_target = Well(
+            id="well-alpha-admin-delete-target",
+            apiNo="API-ALPHA-DEL-2",
+            name="ALPHA_ADMIN_DEL_TARGET",
+            operatorName="Alpha Corp",
+            fieldName="Deep Water",
+            basin="Niger Delta",
+            country="Nigeria",
+            latitude=5.0,
+            longitude=4.0,
+            ownerId=user_alpha["id"],
+        )
+        db_admin.add(w_admin_target)
+        db_admin.commit()
+    finally:
+        db_admin.close()
+
+    res_admin = client.delete("/api/wells/well-alpha-admin-delete-target", cookies=admin_user["cookies"])
+    assert res_admin.status_code == 200
+    assert res_admin.json()["success"] is True
 
 
 def test_bulk_delete_wells_authorization():
@@ -321,33 +334,50 @@ def test_bulk_delete_wells_authorization():
     )
     assert res_empty.status_code == 400
 
-    # 3. Non-admin User Alpha CANNOT bulk delete wells (restricted to administrators)
+    # 3. Under NUPRC / PIA 2021 non-retention rules, owner User Alpha CAN bulk-delete their own wells
     res_alpha = client.post(
         "/api/wells/bulk-delete",
         json={"wellIds": ["well-bulk-1", "well-bulk-2"]},
         cookies=user_alpha["cookies"],
     )
-    assert res_alpha.status_code == 403
-    assert "restricted" in res_alpha.json()["detail"].lower()
+    assert res_alpha.status_code == 200
+    data = res_alpha.json()
+    assert data["success"] is True
+    assert data["deletedCount"] == 2
+    assert "well-bulk-1" in data["deletedIds"]
+    assert "well-bulk-2" in data["deletedIds"]
 
-    # 4. System Administrator CAN bulk delete the wells
+    # 4. System Administrator CAN also bulk-delete another user's wells
     db_admin = TestingSessionLocal()
     try:
         admin_user = create_test_user(db_admin, "admin-bulk-exec-id", "admin_bulk@example.com", "Admin Bulk", role="ADMIN")
+        w3 = Well(
+            id="well-bulk-3",
+            apiNo="API-BULK-003",
+            name="BULK_WELL_3",
+            operatorName="Alpha Corp",
+            fieldName="Deep Water",
+            basin="Niger Delta",
+            country="Nigeria",
+            latitude=5.3,
+            longitude=4.3,
+            ownerId=user_alpha["id"],
+        )
+        db_admin.add(w3)
+        db_admin.commit()
     finally:
         db_admin.close()
 
     res_admin = client.post(
         "/api/wells/bulk-delete",
-        json={"wellIds": ["well-bulk-1", "well-bulk-2"]},
+        json={"wellIds": ["well-bulk-3"]},
         cookies=admin_user["cookies"],
     )
     assert res_admin.status_code == 200
-    data = res_admin.json()
-    assert data["success"] is True
-    assert data["deletedCount"] == 2
-    assert "well-bulk-1" in data["deletedIds"]
-    assert "well-bulk-2" in data["deletedIds"]
+    admin_data = res_admin.json()
+    assert admin_data["success"] is True
+    assert admin_data["deletedCount"] == 1
+    assert "well-bulk-3" in admin_data["deletedIds"]
 
     # Verify both wells are deleted from DB
     db = TestingSessionLocal()

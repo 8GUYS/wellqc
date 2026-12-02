@@ -7,7 +7,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from backend.app.core.database import get_db
-from backend.app.core.dependencies import get_current_user_optional
+from backend.app.core.dependencies import get_current_user
+from backend.app.core.rate_limit import RateLimitDependency
 from backend.app.core.tenancy import alias_access_filter, is_org_schema_ready, safe_user_org_id
 from backend.app.models.models import CustomAlias, User
 from backend.app.schemas.standardisation import (
@@ -59,17 +60,21 @@ def get_standard_curves():
 
 @router.get("/aliases")
 def get_aliases(
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     aliases = _get_user_aliases(db, current_user)
     return {"aliases": [a.model_dump() for a in aliases]}
 
 
-@router.post("/aliases", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/aliases",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(RateLimitDependency(max_requests=30, window_seconds=60, action="alias_write"))],
+)
 def create_alias(
     req: AliasCreateRequest,
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     clean_curve = req.standardMnemonic.strip().upper() if req.standardMnemonic else ""
@@ -144,10 +149,13 @@ def create_alias(
     }
 
 
-@router.put("/aliases")
+@router.put(
+    "/aliases",
+    dependencies=[Depends(RateLimitDependency(max_requests=30, window_seconds=60, action="alias_write"))],
+)
 def update_alias(
     req: AliasUpdateRequest,
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     clean_curve = req.standardMnemonic.strip().upper() if req.standardMnemonic else ""
@@ -220,12 +228,15 @@ def update_alias(
     }
 
 
-@router.delete("/aliases")
+@router.delete(
+    "/aliases",
+    dependencies=[Depends(RateLimitDependency(max_requests=30, window_seconds=60, action="alias_write"))],
+)
 async def delete_alias(
     request: Request,
     standardMnemonic: Optional[str] = Query(None),
     alias: Optional[str] = Query(None),
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     body_data = {}

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AppShell } from "@/components/layout/app-shell";
 import { CompanyWorkspaceCard } from "@/components/workspace/company-workspace-card";
+import { PaystackUpgradeModal } from "@/components/payments/paystack-upgrade-modal";
 import {
   User,
   Mail,
@@ -21,6 +22,7 @@ import {
   Trash2,
   CreditCard,
   Sparkles,
+  ArrowRight,
 } from "lucide-react";
 
 interface UserProfileData {
@@ -41,7 +43,7 @@ interface UserProfileData {
 export default function UserProfilePage() {
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
-  const [activeTab, setActiveTab] = useState<"profile" | "workspace" | "compliance" | "security">("profile");
+  const [activeTab, setActiveTab] = useState<"profile" | "workspace" | "compliance">("profile");
 
   const [profile, setProfile] = useState<UserProfileData | null>(null);
 
@@ -57,9 +59,28 @@ export default function UserProfilePage() {
   });
 
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const [checkoutModalOpen, setCheckoutModalOpen] = useState(false);
+  const [selectedCheckoutPlan, setSelectedCheckoutPlan] = useState<string>("TEAM_MONTHLY");
+
+  const tierUpper = (profile?.tier || "FREE").toUpperCase();
+  const roleUpper = (profile?.role || "USER").toUpperCase();
+  const isLicensed = ["PRO", "TEAM", "ENTERPRISE"].includes(tierUpper) || roleUpper === "ADMIN";
+  const tierDisplayLabel =
+    tierUpper === "ENTERPRISE"
+      ? "Enterprise Hub"
+      : tierUpper === "TEAM"
+        ? "Team Workspace"
+        : tierUpper === "PRO"
+          ? "Professional"
+          : roleUpper === "ADMIN"
+            ? "Platform Admin"
+            : "Unlicensed";
 
   useEffect(() => {
     fetchProfile();
+    const handleUserUpdated = () => fetchProfile();
+    window.addEventListener("wellqc_user_updated", handleUserUpdated);
+    return () => window.removeEventListener("wellqc_user_updated", handleUserUpdated);
   }, []);
 
   async function fetchProfile() {
@@ -281,8 +302,14 @@ export default function UserProfilePage() {
                   <h1 className="text-2xl font-black text-white tracking-tight">
                     {profile?.name || "Loading User Profile..."}
                   </h1>
-                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-bold tracking-wide uppercase border bg-emerald-500/10 text-emerald-300 border-emerald-500/30">
-                    WORKSPACE ACTIVE
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-mono font-bold tracking-wide uppercase border ${
+                      isLicensed
+                        ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/30"
+                        : "bg-amber-500/15 text-amber-300 border-amber-500/40"
+                    }`}
+                  >
+                    {isLicensed ? `${tierDisplayLabel} · Active` : "License Required"}
                   </span>
                 </div>
 
@@ -312,13 +339,27 @@ export default function UserProfilePage() {
 
             {/* Workspace Status Badge */}
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full md:w-auto">
-              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center space-x-3">
-                <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-                <div>
-                  <div className="font-bold">Subsurface Workspace Active</div>
-                  <div className="text-[11px] text-emerald-400/80">Full Petrophysical Suite Enabled</div>
+              {isLicensed ? (
+                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center space-x-3">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+                  <div>
+                    <div className="font-bold">{tierDisplayLabel} Active</div>
+                    <div className="text-[11px] text-emerald-400/80">Full Petrophysical Suite Enabled</div>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setCheckoutModalOpen(true)}
+                  className="p-3 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/40 text-amber-200 text-xs flex items-center space-x-3 transition-all cursor-pointer text-left"
+                >
+                  <Lock className="w-5 h-5 text-amber-400 shrink-0" />
+                  <div>
+                    <div className="font-bold text-white">Activate Commercial License</div>
+                    <div className="text-[11px] text-amber-300/90">Proceed to Paystack Secure Checkout →</div>
+                  </div>
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -357,18 +398,6 @@ export default function UserProfilePage() {
             <Shield className="w-4 h-4" />
             <span>Compliance & NDA</span>
           </button>
-
-          {/* <button
-            onClick={() => setActiveTab("security")}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 ${
-              activeTab === "security"
-                ? "bg-cyan-500/15 text-cyan-300 border border-cyan-500/40 shadow-sm"
-                : "text-slate-400 hover:text-white hover:bg-wellqc-card"
-            }`}
-          >
-            <Key className="w-4 h-4" />
-            <span>Security & API Tokens</span>
-          </button> */}
         </div>
 
         {/* Feedback Alert Banner */}
@@ -602,7 +631,7 @@ export default function UserProfilePage() {
                   </div>
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-slate-400">Current Plan Tier</span>
-                    <span className="font-mono font-bold text-white">{profile?.tier || "FREE"}</span>
+                    <span className="font-mono font-bold text-white">{tierDisplayLabel}</span>
                   </div>
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-slate-400">Organization Role</span>
@@ -610,7 +639,9 @@ export default function UserProfilePage() {
                   </div>
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-slate-400">Subsurface License</span>
-                    <span className="font-mono font-bold text-emerald-400">ACTIVE</span>
+                    <span className={`font-mono font-bold ${isLicensed ? "text-emerald-400" : "text-amber-400"}`}>
+                      {isLicensed ? "ACTIVE" : "INACTIVE"}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -620,29 +651,70 @@ export default function UserProfilePage() {
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-bold text-white uppercase tracking-wider font-mono flex items-center space-x-2">
                     <CreditCard className="w-4 h-4 text-cyan-400" />
-                    <span>Paystack Subscription</span>
+                    <span>Paystack Licensing</span>
                   </h3>
-                  <span className={`px-2 py-0.5 rounded-full font-mono text-[9px] font-bold ${
-                    (profile?.tier || "FREE") === "FREE"
-                      ? "bg-slate-800 text-slate-300 border border-slate-700"
-                      : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                  }`}>
-                    {profile?.tier || "FREE"}
+                  <span
+                    className={`px-2 py-0.5 rounded-full font-mono text-[9px] font-bold uppercase ${
+                      isLicensed
+                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                        : "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                    }`}
+                  >
+                    {tierDisplayLabel}
                   </span>
                 </div>
 
                 <p className="text-xs text-slate-400 leading-relaxed font-sans">
-                  {(profile?.tier || "FREE") === "FREE"
-                    ? "You are on the Free Starter tier. Upgrade to WellQC Pro for unlimited petrophysical anomaly repairs and NUPRC certificates."
-                    : "You are on the Professional tier with unlimited file repair, NUPRC certificates, and offset well correlation."}
+                  {isLicensed
+                    ? "Your WellQC+ commercial license is active. Switch plans or add team seats anytime via Paystack Secure Checkout."
+                    : "Select a WellQC+ commercial plan below and proceed directly to Paystack Secure Checkout (Demo Sandbox enabled)."}
                 </p>
+
+                {/* Quick Plan Selector */}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCheckoutPlan("PRO_MONTHLY")}
+                    className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      selectedCheckoutPlan === "PRO_MONTHLY"
+                        ? "bg-cyan-500/15 border-cyan-500/50 text-white"
+                        : "bg-wellqc-panel border-wellqc-border text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    <div className="text-[11px] font-bold font-mono">Professional</div>
+                    <div className="text-[10px] text-cyan-400 font-mono">₦225k · $149/mo</div>
+                    <div className="text-[9px] text-slate-400 mt-0.5">1 Seat</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCheckoutPlan("TEAM_MONTHLY")}
+                    className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      selectedCheckoutPlan === "TEAM_MONTHLY"
+                        ? "bg-cyan-500/15 border-cyan-500/50 text-white"
+                        : "bg-wellqc-panel border-wellqc-border text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    <div className="text-[11px] font-bold font-mono">Team Workspace</div>
+                    <div className="text-[10px] text-cyan-400 font-mono">₦890k · $590/mo</div>
+                    <div className="text-[9px] text-slate-400 mt-0.5">10 Seats</div>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setCheckoutModalOpen(true)}
+                  className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-500 hover:from-cyan-400 hover:to-blue-400 text-slate-950 font-mono font-black text-xs flex items-center justify-center space-x-1.5 transition-all shadow-md active:scale-95 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-slate-950" />
+                  <span>Proceed to Paystack Checkout</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
 
                 <Link
                   href="/pricing"
-                  className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-500 hover:from-cyan-400 hover:to-blue-400 text-slate-950 font-mono font-bold text-xs flex items-center justify-center space-x-1.5 transition-all shadow-md active:scale-95"
+                  className="w-full py-2 px-3 rounded-xl bg-wellqc-panel hover:bg-slate-800 border border-wellqc-border text-slate-300 hover:text-white font-mono font-semibold text-[11px] flex items-center justify-center transition-all"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-slate-950" />
-                  <span>{(profile?.tier || "FREE") === "FREE" ? "Upgrade to Pro" : "Change Subscription Plan"}</span>
+                  Compare All Plans &amp; Billing History
                 </Link>
               </div>
             </div>
@@ -683,45 +755,27 @@ export default function UserProfilePage() {
               <div className="p-4 rounded-xl bg-wellqc-panel border border-wellqc-border space-y-3">
                 <h4 className="text-xs font-bold text-white flex items-center space-x-2">
                   <Lock className="w-4 h-4 text-cyan-400" />
-                  <span>Encryption & Storage Security</span>
+                  <span>NUPRC / PIA 2021 Non-Retention &amp; Right-to-Purge</span>
                 </h4>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  Database queries enforce tenant validation (`ownerId`). Raw LAS files are processed in-memory, parsed with zero persistence of unauthorized intermediate files, and protected by SSL/TLS encryption.
+                  WellQC+ operates strictly as a transient petrophysical QC environment under NUPRC NDR Regulations and the Petroleum Industry Act (PIA) 2021. Users and workspace administrators may permanently purge any uploaded well log at any time from Well Assets or the Upload table—immediately erasing all PostgreSQL curve/report records, Cloudflare R2 raw LAS blobs, and local browser caches so unauthorized copies never persist outside NUPRC-approved repositories.
                 </p>
               </div>
             </div>
           </div>
         )}
-
-        {/* Tab 4: Security & API Tokens */}
-        {/* {activeTab === "security" && (
-          <div className="bg-wellqc-card border border-wellqc-border rounded-2xl p-6 shadow-xl space-y-6">
-            <div className="flex items-center justify-between border-b border-wellqc-border pb-4">
-              <div>
-                <h3 className="text-sm font-bold text-white flex items-center space-x-2">
-                  <Key className="w-4 h-4 text-cyan-400" />
-                  <span>Developer API Tokens & Programmatic Ingestion</span>
-                </h3>
-                <p className="text-xs text-wellqc-muted mt-0.5">
-                  Use API keys to authenticate automated script ingestion pipelines or FastAPI microservices.
-                </p>
-              </div>
-            </div>
-
-            <div className="p-4 rounded-xl bg-wellqc-panel border border-wellqc-border space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="font-mono text-xs text-cyan-300 font-bold">wellqc_live_tok_984f10a2b8...</div>
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                  ACTIVE
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">
-                Created for automated LAS ingestion microservice pipeline.
-              </p>
-            </div>
-          </div>
-        )} */}
       </div>
+
+      <PaystackUpgradeModal
+        isOpen={checkoutModalOpen}
+        onClose={() => setCheckoutModalOpen(false)}
+        defaultPlanId={selectedCheckoutPlan}
+        reason={
+          isLicensed
+            ? "Switch or upgrade your WellQC+ commercial license via Paystack Secure Checkout."
+            : "Activate your WellQC+ commercial license via Paystack Secure Checkout (Demo Sandbox)."
+        }
+      />
     </AppShell>
   );
 }

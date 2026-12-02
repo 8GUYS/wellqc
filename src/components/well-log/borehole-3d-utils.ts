@@ -504,3 +504,490 @@ export function buildBoreholeRingSamples(
 
   return rings;
 }
+
+export interface NetPayInterval {
+  startDepth: number;
+  endDepth: number;
+  thickness: number;
+  startIdx: number;
+  endIdx: number;
+  payType: "GAS_CROSSOVER" | "HYDROCARBON_PAY";
+  avgRt: number | null;
+  avgGr: number | null;
+}
+
+export interface FormationTop3D {
+  id: string;
+  name: string;
+  topDepth: number;
+  source: "MARKER" | "AUTO";
+  color: string;
+}
+
+/**
+ * Detects contiguous Hydrocarbon Pay & RHOB-NPHI Gas Crossover intervals along the 3D borehole
+ * and computes aggregate Net Pay thickness in the well's native depth unit.
+ */
+export function detectNetPayIntervals(ringSamples: BoreholeRingSample[]): {
+  intervals: NetPayInterval[];
+  totalThickness: number;
+} {
+  if (ringSamples.length < 2) return { intervals: [], totalThickness: 0 };
+
+  const classifyRingPay = (r: BoreholeRingSample): "GAS_CROSSOVER" | "HYDROCARBON_PAY" | null => {
+    // Must be clean-to-silty reservoir rock if GR is available
+    if (r.grVal !== null && r.grVal > 70) return null;
+
+    const nphiDec =
+      r.nphiVal !== null
+        ? r.nphiVal > 1.5
+          ? r.nphiVal * 0.01
+          : r.nphiVal
+        : null;
+    const hasGasCrossover =
+      r.rhobVal !== null &&
+      nphiDec !== null &&
+      r.rhobVal < 2.28 &&
+      nphiDec < 0.24;
+
+    if (hasGasCrossover && (r.rtVal === null || r.rtVal >= 8)) {
+      return "GAS_CROSSOVER";
+    }
+    if (r.rtVal !== null && r.rtVal >= 15) {
+      return "HYDROCARBON_PAY";
+    }
+    return null;
+  };
+
+  const intervals: NetPayInterval[] = [];
+  let inPay = false;
+  let startIdx = 0;
+  let hasGas = false;
+  let rtSum = 0;
+  let rtCnt = 0;
+  let grSum = 0;
+  let grCnt = 0;
+
+  const flushInterval = (endIdx: number) => {
+    if (endIdx - startIdx < 1) return; // Require at least 2 contiguous rings
+    const startDepth = ringSamples[startIdx].depth;
+    const endDepth = ringSamples[endIdx].depth;
+    const thickness = Math.max(0, endDepth - startDepth);
+    if (thickness <= 0) return;
+    intervals.push({
+      startDepth,
+      endDepth,
+      thickness,
+      startIdx,
+      endIdx,
+      payType: hasGas ? "GAS_CROSSOVER" : "HYDROCARBON_PAY",
+      avgRt: rtCnt > 0 ? rtSum / rtCnt : null,
+      avgGr: grCnt > 0 ? grSum / grCnt : null,
+    });
+  };
+
+  for (let i = 0; i < ringSamples.length; i++) {
+    const r = ringSamples[i];
+    const payKind = classifyRingPay(r);
+    if (payKind) {
+      if (!inPay) {
+        inPay = true;
+        startIdx = i;
+        hasGas = payKind === "GAS_CROSSOVER";
+        rtSum = 0;
+        rtCnt = 0;
+        grSum = 0;
+        grCnt = 0;
+      } else if (payKind === "GAS_CROSSOVER") {
+        hasGas = true;
+      }
+      if (r.rtVal !== null) {
+        rtSum += r.rtVal;
+        rtCnt++;
+      }
+      if (r.grVal !== null) {
+        grSum += r.grVal;
+        grCnt++;
+      }
+    } else if (inPay) {
+      flushInterval(i - 1);
+      inPay = false;
+    }
+  }
+  if (inPay) {
+    flushInterval(ringSamples.length - 1);
+  }
+
+  const totalThickness = intervals.reduce((acc, it) => acc + it.thickness, 0);
+  return { intervals, totalThickness };
+}
+
+/**
+ * Automatically detects major lithological / stratigraphic bed boundaries from Gamma Ray (GR)
+ * transitions when no explicit FormationMarker picks are stored for the well.
+ */
+export function detectAutoFormationTops(
+  ringSamples: BoreholeRingSample[],
+  maxTops: number = 5
+): FormationTop3D[] {
+  const n = ringSamples.length;
+  if (n < 16) return [];
+
+  const win = Math.max(3, Math.floor(n / 30));
+  const minSpacing = Math.max(6, Math.floor(n / (maxTops + 1.5)));
+
+  const candidates: { idx: number; score: number; intoSand: boolean; depth: number }[] = [];
+
+  for (let i = win; i < n - win; i++) {
+    let prevSum = 0;
+    let prevCnt = 0;
+    let nextSum = 0;
+    let nextCnt = 0;
+
+    for (let k = i - win; k < i; k++) {
+      const v = ringSamples[k].grVal;
+      if (v !== null) {
+        prevSum += v;
+        prevCnt++;
+      }
+    }
+    for (let k = i; k < i + win; k++) {
+      const v = ringSamples[k].grVal;
+      if (v !== null) {
+        nextSum += v;
+        nextCnt++;
+      }
+    }
+    if (prevCnt < 2 || nextCnt < 2) continue;
+
+    const prevAvg = prevSum / prevCnt;
+    const nextAvg = nextSum / nextCnt;
+    const delta = nextAvg - prevAvg;
+    if (Math.abs(delta) >= 22) {
+      candidates.push({
+        idx: i,
+        score: Math.abs(delta),
+        intoSand: delta < 0,
+        depth: ringSamples[i].depth,
+      });
+    }
+  }
+
+  // Greedy non-maximum suppression by gradient magnitude
+  candidates.sort((a, b) => b.score - a.score);
+  const picked: typeof candidates = [];
+  for (const c of candidates) {
+    if (picked.length >= maxTops) break;
+    if (picked.every((p) => Math.abs(p.idx - c.idx) >= minSpacing)) {
+      picked.push(c);
+    }
+  }
+
+  picked.sort((a, b) => a.depth - b.depth);
+
+  let sandNum = 0;
+  let shaleNum = 0;
+  return picked.map((p, i) => {
+    if (p.intoSand) {
+      sandNum++;
+      return {
+        id: `auto-top-${i}`,
+        name: `Sandstone Top S${sandNum}`,
+        topDepth: p.depth,
+        source: "AUTO" as const,
+        color: "#facc15",
+      };
+    }
+    shaleNum++;
+    return {
+      id: `auto-top-${i}`,
+      name: `Shale Seal Top SH${shaleNum}`,
+      topDepth: p.depth,
+      source: "AUTO" as const,
+      color: "#38bdf8",
+    };
+  });
+}
+
+// ============================================================================
+// 3D Depth-Range Measurement Tool (MD/TVD Thickness, Avg Logs & Cement Excess)
+// ============================================================================
+
+export interface DepthRangeMeasurement {
+  mdTop: number;
+  mdBottom: number;
+  mdThickness: number;
+  tvdTop: number;
+  tvdBottom: number;
+  tvdThickness: number;
+  depthUnit: string;
+  sampleCount: number;
+  avgGR: number | null;
+  avgRT: number | null;
+  avgRHOB: number | null;
+  avgCaliperIn: number | null;
+  nominalBitSizeIn: number;
+  maxWashoutIn: number;
+  nominalHoleVolumeFt3: number;
+  actualHoleVolumeFt3: number;
+  excessVolumeFt3: number;
+  excessVolumeBbl: number;
+  nominalHoleVolumeBbl: number;
+  actualHoleVolumeBbl: number;
+  excessPct: number;
+}
+
+const FT3_PER_BBL = 5.614583333;
+const FT_PER_METER = 3.280839895;
+
+/**
+ * Computes petrophysical & drilling engineering interval metrics between two clicked depths:
+ * - MD & TVD thickness
+ * - Average GR, RT, RHOB, Caliper
+ * - Open-hole volume & washout cement excess volume in ft³ and bbl (oilfield standard)
+ */
+export function computeDepthRangeMeasurement(params: {
+  depthA: number;
+  depthB: number;
+  depthArr: number[];
+  trajectory: TrajectoryPoint[];
+  grSeries?: number[];
+  rtSeries?: number[];
+  rhobSeries?: number[];
+  caliSeries?: number[];
+  bitSizeSeries?: number[];
+  defaultBitSizeIn?: number;
+  depthUnit?: string;
+}): DepthRangeMeasurement {
+  const {
+    depthA,
+    depthB,
+    depthArr,
+    trajectory,
+    grSeries,
+    rtSeries,
+    rhobSeries,
+    caliSeries,
+    bitSizeSeries,
+    defaultBitSizeIn = 8.5,
+    depthUnit = "FT",
+  } = params;
+
+  const mdTop = Math.min(depthA, depthB);
+  const mdBottom = Math.max(depthA, depthB);
+  const mdThickness = Math.max(0, mdBottom - mdTop);
+  const isMeters = (depthUnit || "FT").trim().toUpperCase().startsWith("M");
+
+  const interpTvd = (md: number): number => {
+    if (!trajectory.length || !depthArr.length) return md;
+    if (md <= depthArr[0]) return trajectory[0].tvd;
+    const last = depthArr.length - 1;
+    if (md >= depthArr[last]) return trajectory[last].tvd;
+    let lo = 0;
+    let hi = last;
+    while (lo < hi - 1) {
+      const mid = (lo + hi) >> 1;
+      if (depthArr[mid] <= md) lo = mid;
+      else hi = mid;
+    }
+    const span = Math.max(1e-6, depthArr[hi] - depthArr[lo]);
+    const frac = (md - depthArr[lo]) / span;
+    return trajectory[lo].tvd + (trajectory[hi].tvd - trajectory[lo].tvd) * frac;
+  };
+
+  const tvdTop = interpTvd(mdTop);
+  const tvdBottom = interpTvd(mdBottom);
+  const tvdThickness = Math.max(0, tvdBottom - tvdTop);
+
+  let sampleCount = 0;
+  let grSum = 0, grN = 0;
+  let rtSum = 0, rtN = 0;
+  let rhobSum = 0, rhobN = 0;
+  let caliSum = 0, caliN = 0;
+  let bsSum = 0, bsN = 0;
+  let maxWashoutIn = 0;
+
+  let nominalHoleVolumeFt3 = 0;
+  let actualHoleVolumeFt3 = 0;
+  let excessVolumeFt3 = 0;
+
+  for (let i = 0; i < depthArr.length; i++) {
+    const d = depthArr[i];
+    if (d < mdTop || d > mdBottom) continue;
+    sampleCount++;
+
+    const gr = grSeries?.[i];
+    if (gr !== undefined && isValidSample(gr)) {
+      grSum += gr;
+      grN++;
+    }
+    const rt = rtSeries?.[i];
+    if (rt !== undefined && isValidSample(rt) && rt > 0) {
+      rtSum += rt;
+      rtN++;
+    }
+    const rhob = rhobSeries?.[i];
+    if (rhob !== undefined && isValidSample(rhob) && rhob > 0.5 && rhob < 4.0) {
+      rhobSum += rhob;
+      rhobN++;
+    }
+
+    const bsRaw = bitSizeSeries?.[i];
+    const bsIn = bsRaw !== undefined && isValidSample(bsRaw) && bsRaw > 2 && bsRaw < 36
+      ? bsRaw
+      : defaultBitSizeIn;
+    bsSum += bsIn;
+    bsN++;
+
+    const caliRaw = caliSeries?.[i];
+    const hasCali = caliRaw !== undefined && isValidSample(caliRaw) && caliRaw > 2 && caliRaw < 40;
+    const caliIn = hasCali ? caliRaw : bsIn;
+    if (hasCali) {
+      caliSum += caliIn;
+      caliN++;
+      if (caliIn - bsIn > maxWashoutIn) {
+        maxWashoutIn = caliIn - bsIn;
+      }
+    }
+
+    // Trapezoidal step thickness in feet for hole volume integration
+    if (i > 0 && depthArr[i - 1] >= mdTop) {
+      const stepNative = Math.max(0, d - depthArr[i - 1]);
+      const stepFt = isMeters ? stepNative * FT_PER_METER : stepNative;
+      const rBitFt = bsIn / 24; // diameter (in) -> radius (ft)
+      const rHoleFt = caliIn / 24;
+      const areaBit = Math.PI * rBitFt * rBitFt;
+      const areaHole = Math.PI * rHoleFt * rHoleFt;
+      nominalHoleVolumeFt3 += areaBit * stepFt;
+      actualHoleVolumeFt3 += areaHole * stepFt;
+      if (areaHole > areaBit) {
+        excessVolumeFt3 += (areaHole - areaBit) * stepFt;
+      }
+    }
+  }
+
+  const nominalBitSizeIn = bsN > 0 ? bsSum / bsN : defaultBitSizeIn;
+  const nominalHoleVolumeBbl = nominalHoleVolumeFt3 / FT3_PER_BBL;
+  const actualHoleVolumeBbl = actualHoleVolumeFt3 / FT3_PER_BBL;
+  const excessVolumeBbl = excessVolumeFt3 / FT3_PER_BBL;
+  const excessPct =
+    nominalHoleVolumeFt3 > 1e-6 ? (excessVolumeFt3 / nominalHoleVolumeFt3) * 100 : 0;
+
+  return {
+    mdTop,
+    mdBottom,
+    mdThickness,
+    tvdTop,
+    tvdBottom,
+    tvdThickness,
+    depthUnit,
+    sampleCount,
+    avgGR: grN > 0 ? grSum / grN : null,
+    avgRT: rtN > 0 ? rtSum / rtN : null,
+    avgRHOB: rhobN > 0 ? rhobSum / rhobN : null,
+    avgCaliperIn: caliN > 0 ? caliSum / caliN : null,
+    nominalBitSizeIn,
+    maxWashoutIn,
+    nominalHoleVolumeFt3,
+    actualHoleVolumeFt3,
+    excessVolumeFt3,
+    excessVolumeBbl,
+    nominalHoleVolumeBbl,
+    actualHoleVolumeBbl,
+    excessPct,
+  };
+}
+
+// ============================================================================
+// Multi-Well 3D Pad Projection (Lat/Lon -> Local Easting/Northing Scene Units)
+// ============================================================================
+
+export interface PadWellCoordInput {
+  id: string;
+  latitude?: number | null;
+  longitude?: number | null;
+}
+
+export interface PadWellProjectedCoord {
+  id: string;
+  x: number; // local scene Easting
+  z: number; // local scene Northing (South = +Z in Three.js)
+  eastMeters: number;
+  northMeters: number;
+  usedFallbackGrid: boolean;
+}
+
+/**
+ * Projects 2..5 wells' (latitude, longitude) into centered Three.js XZ pad offsets.
+ * If wells have missing or identical coordinates, spreads them cleanly along a pad line
+ * so trajectories and formation correlation ribbons never overlap.
+ */
+export function projectLatLonToPadScene(
+  wells: PadWellCoordInput[],
+  sceneSpan = 14
+): PadWellProjectedCoord[] {
+  if (wells.length === 0) return [];
+  if (wells.length === 1) {
+    return [{ id: wells[0].id, x: 0, z: 0, eastMeters: 0, northMeters: 0, usedFallbackGrid: true }];
+  }
+
+  const validCoords = wells.filter(
+    (w) =>
+      typeof w.latitude === "number" &&
+      typeof w.longitude === "number" &&
+      Number.isFinite(w.latitude) &&
+      Number.isFinite(w.longitude) &&
+      (Math.abs(w.latitude) > 1e-5 || Math.abs(w.longitude) > 1e-5)
+  );
+
+  // Check if there is actual geographic spread across wells
+  let hasSpread = false;
+  if (validCoords.length === wells.length) {
+    const latMin = Math.min(...validCoords.map((w) => w.latitude!));
+    const latMax = Math.max(...validCoords.map((w) => w.latitude!));
+    const lonMin = Math.min(...validCoords.map((w) => w.longitude!));
+    const lonMax = Math.max(...validCoords.map((w) => w.longitude!));
+    hasSpread = latMax - latMin > 1e-5 || lonMax - lonMin > 1e-5;
+  }
+
+  if (!hasSpread) {
+    const spacing = sceneSpan / Math.max(1, wells.length - 1);
+    return wells.map((w, i) => {
+      const x = -sceneSpan / 2 + i * spacing;
+      return {
+        id: w.id,
+        x,
+        z: 0,
+        eastMeters: x * 40,
+        northMeters: 0,
+        usedFallbackGrid: true,
+      };
+    });
+  }
+
+  const meanLat = validCoords.reduce((s, w) => s + w.latitude!, 0) / validCoords.length;
+  const meanLon = validCoords.reduce((s, w) => s + w.longitude!, 0) / validCoords.length;
+  const cosLat = Math.cos((meanLat * Math.PI) / 180);
+  const METERS_PER_DEG_LAT = 111_320;
+
+  const rawMeters = wells.map((w) => {
+    const northM = (w.latitude! - meanLat) * METERS_PER_DEG_LAT;
+    const eastM = (w.longitude! - meanLon) * METERS_PER_DEG_LAT * cosLat;
+    return { id: w.id, eastM, northM };
+  });
+
+  const maxAbs = Math.max(
+    1,
+    ...rawMeters.map((r) => Math.max(Math.abs(r.eastM), Math.abs(r.northM)))
+  );
+  const scale = (sceneSpan * 0.5) / maxAbs;
+
+  return rawMeters.map((r) => ({
+    id: r.id,
+    x: r.eastM * scale,
+    z: -r.northM * scale, // North = -Z in Three.js
+    eastMeters: r.eastM,
+    northMeters: r.northM,
+    usedFallbackGrid: false,
+  }));
+}

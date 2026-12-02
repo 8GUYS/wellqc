@@ -70,13 +70,12 @@ agents.md
 skills-lock.json
 .agents/.claude/.windsurf/skills-lock.json
 
-.agents/
-.claude/
-.windsurf/
-skills-lock.json
-
 !.env.example
 verify.txt
+
+# local SQLite test databases
+*.db
+*.sqlite3
 
 # scratch & temporary agent exports
 .temp/

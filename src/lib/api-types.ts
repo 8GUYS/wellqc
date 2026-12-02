@@ -47,6 +47,8 @@ export interface WellListItem {
   longitude: number;
   elevFt: number;
   tdFt: number;
+  startDepth?: number | null;
+  stopDepth?: number | null;
   depthUnit: string;
   status: string;
   qualityScore: number;

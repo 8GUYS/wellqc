@@ -1,10 +1,14 @@
 import {
   buildBoreholeRingSamples,
   classifyFormationAtDepth,
+  computeDepthRangeMeasurement,
   computeMinimumCurvaturePath,
   computeRingRadius,
+  detectAutoFormationTops,
+  detectNetPayIntervals,
   getDefaultPaletteForCurve,
   normalizeCurveSample,
+  projectLatLonToPadScene,
   sampleColorMap,
 } from "@/components/well-log/borehole-3d-utils";
 
@@ -141,5 +145,112 @@ describe("3D Borehole Cylinder & Caliper Mesh Utilities", () => {
     });
     expect(washedShale.lithology).toContain("Shale");
     expect(washedShale.boreholeState).toContain("Severe Washout");
+  });
+
+  test("detectNetPayIntervals identifies hydrocarbon pay & gas crossover zones and computes thickness", () => {
+    const depths = Array.from({ length: 40 }, (_, i) => 2000 + i * 2);
+    // Shale (0..9), Gas Sand (10..19), Shale (20..29), Oil Sand (30..39)
+    const gr = depths.map((_, i) => (i >= 10 && i <= 19) || (i >= 30 && i <= 39) ? 30 : 115);
+    const rt = depths.map((_, i) => (i >= 10 && i <= 19) ? 45 : (i >= 30 && i <= 39) ? 28 : 1.5);
+    const rhob = depths.map((_, i) => (i >= 10 && i <= 19) ? 2.10 : 2.42);
+    const nphi = depths.map((_, i) => (i >= 10 && i <= 19) ? 0.16 : 0.30);
+
+    const rings = buildBoreholeRingSamples({
+      depthArr: depths,
+      attrSeries: gr,
+      grSeries: gr,
+      rtSeries: rt,
+      rhobSeries: rhob,
+      nphiSeries: nphi,
+      minVal: 0,
+      maxVal: 150,
+      isLogScale: false,
+      baseRadius: 1.2,
+      nominalBitSize: 8.5,
+      useCaliperMesh: false,
+      maxRings: 40,
+    });
+
+    const pay = detectNetPayIntervals(rings);
+    expect(pay.intervals).toHaveLength(2);
+    expect(pay.intervals[0].payType).toBe("GAS_CROSSOVER");
+    expect(pay.intervals[1].payType).toBe("HYDROCARBON_PAY");
+    expect(pay.totalThickness).toBeGreaterThan(30);
+  });
+
+  test("detectAutoFormationTops detects major sand/shale lithological transitions", () => {
+    const depths = Array.from({ length: 80 }, (_, i) => 2000 + i * 2);
+    // Shale (0..24) -> Sand (25..54) -> Shale (55..79)
+    const gr = depths.map((_, i) => (i >= 25 && i < 55 ? 30 : 115));
+
+    const rings = buildBoreholeRingSamples({
+      depthArr: depths,
+      attrSeries: gr,
+      grSeries: gr,
+      minVal: 0,
+      maxVal: 150,
+      isLogScale: false,
+      baseRadius: 1.2,
+      nominalBitSize: 8.5,
+      useCaliperMesh: false,
+      maxRings: 80,
+    });
+
+    const tops = detectAutoFormationTops(rings, 4);
+    expect(tops.length).toBeGreaterThanOrEqual(2);
+    expect(tops.some((t) => t.name.includes("Sandstone Top"))).toBe(true);
+    expect(tops.some((t) => t.name.includes("Shale Seal Top"))).toBe(true);
+  });
+
+  test("computeDepthRangeMeasurement calculates MD/TVD thickness, avg logs, and washout cement excess in ft3 & bbl", () => {
+    const depths = Array.from({ length: 101 }, (_, i) => 5000 + i); // 100 ft interval
+    const traj = computeMinimumCurvaturePath(depths); // vertical: TVD === MD
+    const gr = depths.map(() => 40);
+    const rt = depths.map(() => 25);
+    const rhob = depths.map(() => 2.25);
+    const cali = depths.map(() => 12.0); // 12" washed-out hole vs 8.5" bit
+
+    const m = computeDepthRangeMeasurement({
+      depthA: 5100,
+      depthB: 5000, // reversed order handled cleanly
+      depthArr: depths,
+      trajectory: traj,
+      grSeries: gr,
+      rtSeries: rt,
+      rhobSeries: rhob,
+      caliSeries: cali,
+      defaultBitSizeIn: 8.5,
+      depthUnit: "FT",
+    });
+
+    expect(m.mdThickness).toBeCloseTo(100, 3);
+    expect(m.tvdThickness).toBeCloseTo(100, 3);
+    expect(m.avgGR).toBeCloseTo(40, 2);
+    expect(m.avgRT).toBeCloseTo(25, 2);
+    expect(m.avgRHOB).toBeCloseTo(2.25, 2);
+    expect(m.maxWashoutIn).toBeCloseTo(3.5, 2);
+    // Expected excess ft3 = pi * ((12/24)^2 - (8.5/24)^2) * 100 ≈ 39.13 ft3 (~6.97 bbl)
+    expect(m.excessVolumeFt3).toBeCloseTo(39.13, 1);
+    expect(m.excessVolumeBbl).toBeCloseTo(6.97, 1);
+    expect(m.excessPct).toBeGreaterThan(95);
+  });
+
+  test("projectLatLonToPadScene projects real coordinates and falls back cleanly when identical", () => {
+    const geo = projectLatLonToPadScene([
+      { id: "w1", latitude: 4.5, longitude: 6.5 },
+      { id: "w2", latitude: 4.51, longitude: 6.52 },
+    ]);
+    expect(geo).toHaveLength(2);
+    expect(geo[0].usedFallbackGrid).toBe(false);
+    expect(geo[1].x).toBeGreaterThan(geo[0].x);
+
+    const fallback = projectLatLonToPadScene([
+      { id: "w1", latitude: 0, longitude: 0 },
+      { id: "w2", latitude: 0, longitude: 0 },
+      { id: "w3", latitude: 0, longitude: 0 },
+    ]);
+    expect(fallback[0].usedFallbackGrid).toBe(true);
+    expect(fallback[0].x).toBeLessThan(fallback[1].x);
+    expect(fallback[1].x).toBeLessThan(fallback[2].x);
   });
 });

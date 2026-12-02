@@ -19,12 +19,17 @@ export interface SavedWellSummary {
 export interface QueuedLASFile {
   id: string;
   name: string;
+  displayName?: string;
   content: string;
-  parsed: ParsedLAS;
-  qa: QualityAnalysisResult;
-  ai: AIAnalysisOutput;
+  parsed?: ParsedLAS;
+  qa?: QualityAnalysisResult;
+  ai?: AIAnalysisOutput;
   status: UploadStatus;
   error?: string;
+  limitHit?: boolean;
+  wellId?: string;
+  overallScore?: number;
+  qualityGrade?: string;
   savedWell?: SavedWellSummary;
 }
 

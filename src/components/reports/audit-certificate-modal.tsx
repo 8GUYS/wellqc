@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { CryptographicBadge } from "./cryptographic-badge";
 import { resolveWellSignature, WellSignatureMeta } from "@/lib/crypto-signature";
+import { loadBorehole3DSnapshot } from "@/lib/borehole-snapshot-store";
 
 export interface AuditCertificateData {
   wellName: string;
@@ -60,6 +61,8 @@ export interface AuditCertificateData {
   petrophysicistName?: string;
   petrophysicistRole?: string;
   timestamp?: string;
+  borehole3dSnapshotUrl?: string;
+  borehole3dSnapshotCaption?: string;
   signature?: WellSignatureMeta | null;
 }
 
@@ -78,19 +81,31 @@ export const NUPRC_11_ANOMALY_CATEGORIES = [
   { code: "MISSING_CORE_CURVE", name: "Missing Fundamental Quad-Combo Evaluation Curves", severity: "WARNING" },
 ];
 
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function generatePrintableHTML(data: AuditCertificateData): string {
-  const certId = data.auditCertificateId || `WQC-NUPRC-CERT-${Math.random().toString(16).substring(2, 10).toUpperCase()}`;
-  const timestamp = data.timestamp ? new Date(data.timestamp).toUTCString() : new Date().toUTCString();
-  const operator = data.operatorName || "WellQC Exploration & Production Licensee";
-  const field = data.fieldName || "Offshore Niger Delta Block";
-  const basin = data.basin || "Niger Delta Basin";
-  const apiNo = data.apiNo || "NUPRC-UWI-NG-2026-9042";
-  const depthUnit = data.depthUnit || "FT";
+  const safeWellName = escapeHtml(data.wellName);
+  const certId = escapeHtml(
+    data.auditCertificateId || `WQC-NUPRC-CERT-${Math.random().toString(16).substring(2, 10).toUpperCase()}`
+  );
+  const timestamp = escapeHtml(data.timestamp ? new Date(data.timestamp).toUTCString() : new Date().toUTCString());
+  const operator = escapeHtml(data.operatorName || "WellQC Exploration & Production Licensee");
+  const field = escapeHtml(data.fieldName || "Offshore Niger Delta Block");
+  const basin = escapeHtml(data.basin || "Niger Delta Basin");
+  const apiNo = escapeHtml(data.apiNo || "NUPRC-UWI-NG-2026-9042");
+  const depthUnit = escapeHtml(data.depthUnit || "FT");
   const startDepth = data.startDepth !== undefined ? data.startDepth.toFixed(2) : "4500.00";
   const stopDepth = data.stopDepth !== undefined ? data.stopDepth.toFixed(2) : "6500.00";
   const completeness = (data.completenessIndex ?? 97.4).toFixed(1);
   const initialScore = data.qualityScore || 82;
-  const initialGrade = data.qualityGrade || "GOOD";
+  const initialGrade = escapeHtml(data.qualityGrade || "GOOD");
   const cleanedScore = data.cleanedScore || Math.min(100, initialScore + 14);
   const cleanedGrade = data.cleanedGrade || "EXCELLENT";
   const petroName = data.petrophysicistName || "Engr. C. Ekwebelam, FNAPE (COMEG Registered)";
@@ -151,24 +166,50 @@ function generatePrintableHTML(data: AuditCertificateData): string {
     .map((a, i) => `
       <tr>
         <td style="padding: 6px 8px; border: 1px solid #cbd5e1; text-align: center; font-size: 11px;">${i + 1}</td>
-        <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-weight: bold; font-size: 11px;">${a.curveMnemonic}</td>
-        <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 11px;">${a.anomalyType.replace(/_/g, " ")}</td>
+        <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-weight: bold; font-size: 11px;">${escapeHtml(a.curveMnemonic)}</td>
+        <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 11px;">${escapeHtml(a.anomalyType.replace(/_/g, " "))}</td>
         <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 11px; text-align: center;">${a.depthStart.toFixed(1)} - ${a.depthEnd.toFixed(1)} ${depthUnit}</td>
         <td style="padding: 6px 8px; border: 1px solid #cbd5e1; text-align: center; font-size: 10px; font-weight: bold; color: ${a.severity === "CRITICAL" ? "#b91c1c" : "#b45309"};">
-          ${a.severity}
+          ${escapeHtml(a.severity)}
         </td>
-        <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 11px;">${a.description}</td>
-        <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 11px; color: #047857;">${a.suggestedCorrection || "Engineering verification"}</td>
+        <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 11px;">${escapeHtml(a.description)}</td>
+        <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 11px; color: #047857;">${escapeHtml(a.suggestedCorrection || "Engineering verification")}</td>
       </tr>
     `)
     .join("");
+
+  const storedSnap =
+    !data.borehole3dSnapshotUrl && typeof window !== "undefined"
+      ? loadBorehole3DSnapshot(data.wellName)
+      : null;
+  const rawSnapUrl = data.borehole3dSnapshotUrl || storedSnap?.dataUrl || "";
+  const resolvedSnapUrl = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(rawSnapUrl)
+    ? rawSnapUrl
+    : "";
+  const resolvedSnapCaption = escapeHtml(
+    data.borehole3dSnapshotCaption ||
+    storedSnap?.caption ||
+    `High-resolution 3D Borehole Visualization for ${data.wellName}`
+  );
+
+  const snapshotSectionHtml = resolvedSnapUrl
+    ? `
+      <div class="section-title">4B. 3D BOREHOLE VISUALIZATION &amp; SUBSURFACE EVIDENCE</div>
+      <div style="border: 1px solid #cbd5e1; background: #0f172a; padding: 8px; border-radius: 4px; text-align: center; margin-bottom: 12px; page-break-inside: avoid;">
+        <img src="${resolvedSnapUrl}" alt="3D Borehole Snapshot" style="max-width: 100%; max-height: 290px; object-fit: contain; display: block; margin: 0 auto; border-radius: 2px;" />
+        <div style="margin-top: 6px; font-family: monospace; font-size: 9.5px; color: #cbd5e1;">
+          ${resolvedSnapCaption}
+        </div>
+      </div>
+    `
+    : "";
 
   return `
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>NUPRC Petrophysical Anomaly Audit Certificate - ${data.wellName}</title>
+  <title>NUPRC Petrophysical Anomaly Audit Certificate - ${safeWellName}</title>
   <style>
     @page {
       size: A4 portrait;
@@ -377,7 +418,7 @@ function generatePrintableHTML(data: AuditCertificateData): string {
       <table class="grid-table">
         <tr>
           <td class="label">WELL ASSET NAME:</td>
-          <td class="val"><strong>${data.wellName}</strong></td>
+          <td class="val"><strong>${safeWellName}</strong></td>
           <td class="label">OFFICIAL API / UWI:</td>
           <td class="val">${apiNo}</td>
         </tr>
@@ -473,6 +514,8 @@ function generatePrintableHTML(data: AuditCertificateData): string {
         </table>
       </div>
 
+      ${snapshotSectionHtml}
+
       <!-- Section 5: Official Sign-Off Signatures -->
       <div class="signoff-section">
         <div class="section-title" style="margin-top: 0;">5. DIGITAL VERIFICATION CERTIFICATE & AUTHORIZED SIGN-OFFS</div>
@@ -549,8 +592,14 @@ export function AuditCertificateModal({
 }) {
   const [copied, setCopied] = useState(false);
   const [certSuffix] = useState(() => Math.random().toString(16).slice(2, 6).toUpperCase());
+  const [include3DSnapshot, setInclude3DSnapshot] = useState(true);
 
   if (!isOpen || !data) return null;
+
+  const storedSnapshot = loadBorehole3DSnapshot(data.wellName);
+  const activeSnapshotUrl = data.borehole3dSnapshotUrl || storedSnapshot?.dataUrl || "";
+  const activeSnapshotCaption =
+    data.borehole3dSnapshotCaption || storedSnapshot?.caption || "";
 
   const certId = data.auditCertificateId || `WQC-NUPRC-CERT-${data.wellName.replace(/[^A-Z0-9]/gi, "").slice(0, 4)}-${certSuffix}`;
 
@@ -559,7 +608,12 @@ export function AuditCertificateModal({
       onUpgradeRequest?.();
       return;
     }
-    openPrintableAuditCertificate({ ...data, auditCertificateId: certId });
+    openPrintableAuditCertificate({
+      ...data,
+      auditCertificateId: certId,
+      borehole3dSnapshotUrl: include3DSnapshot ? activeSnapshotUrl : "",
+      borehole3dSnapshotCaption: include3DSnapshot ? activeSnapshotCaption : "",
+    });
   };
 
   const handleCopyId = () => {
@@ -862,8 +916,8 @@ export function AuditCertificateModal({
                       <td className="py-2 px-3">
                         <span
                           className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${a.severity === "CRITICAL"
-                              ? "bg-rose-500/20 text-rose-300"
-                              : "bg-amber-500/20 text-amber-300"
+                            ? "bg-rose-500/20 text-rose-300"
+                            : "bg-amber-500/20 text-amber-300"
                             }`}
                         >
                           {a.severity}
@@ -940,6 +994,40 @@ export function AuditCertificateModal({
               </div>
             </div>
           </div>
+
+          {/* Section 4B: Attached 3D Borehole Snapshot (when captured) */}
+          {activeSnapshotUrl && (
+            <div className="bg-wellqc-panel border border-cyan-500/30 rounded-xl p-4 space-y-3">
+              <div className="flex items-center justify-between border-b border-wellqc-border/60 pb-2">
+                <span className="font-bold text-cyan-300 text-[11px] uppercase tracking-wider">
+                  4B. 3D Borehole Visualization Evidence
+                </span>
+                <label className="inline-flex items-center gap-2 text-[11px] font-mono text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={include3DSnapshot}
+                    onChange={(e) => setInclude3DSnapshot(e.target.checked)}
+                    className="accent-cyan-500"
+                  />
+                  <span>Embed in PDF Printout</span>
+                </label>
+              </div>
+              {include3DSnapshot && (
+                <div className="rounded-lg overflow-hidden border border-slate-800 bg-slate-950 p-2 text-center space-y-1.5">
+                  <img
+                    src={activeSnapshotUrl}
+                    alt="3D Borehole Snapshot"
+                    className="max-h-56 mx-auto rounded object-contain"
+                  />
+                  {activeSnapshotCaption && (
+                    <div className="text-[10px] font-mono text-slate-400">
+                      {activeSnapshotCaption}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Section 5: Official Sign-Off Block */}
           <div className="bg-wellqc-panel border border-wellqc-border rounded-xl p-4 space-y-3">

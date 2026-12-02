@@ -24,20 +24,20 @@ import {
   Lock,
 } from "lucide-react";
 import { PaystackUpgradeModal } from "@/components/payments/paystack-upgrade-modal";
+import { useCurrentUser } from "@/components/layout/user-context";
 
 interface UploadedFilesTableProps {
   refreshTrigger?: number;
-  onSelectWell?: (wellId: string) => Promise<void> | void;
   activeWellId?: string | null;
 }
 
 export function UploadedFilesTable({
   refreshTrigger = 0,
-  onSelectWell: _onSelectWell,
   activeWellId,
 }: UploadedFilesTableProps) {
   const [wells, setWells] = useState<WellListItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const deferredSearchQuery = useDeferredValue(searchQuery);
@@ -52,41 +52,18 @@ export function UploadedFilesTable({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteConfirmWell, setDeleteConfirmWell] = useState<WellListItem | null>(null);
 
-
-  // User Profile & License Gatekeeper State
-  const [userProfile, setUserProfile] = useState<{
-    tier: string;
-    role: string;
-  }>({ tier: "FREE", role: "USER" });
+  // Shared user context (single /api/auth/me fetch from AppShell — zero Pro-lock flicker)
+  const currentUser = useCurrentUser();
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [targetUpgradeWellId, setTargetUpgradeWellId] = useState<string | undefined>(undefined);
 
-  useEffect(() => {
-    let active = true;
-    async function loadUserProfile() {
-      try {
-        const res = await fetch("/api/auth/me", { cache: "no-store" });
-        if (res.ok) {
-          const { user } = await res.json();
-          if (active && user) {
-            setUserProfile({
-              tier: (user.tier || "FREE").toUpperCase(),
-              role: (user.role || "USER").toUpperCase(),
-            });
-          }
-        }
-      } catch { }
-    }
-    loadUserProfile();
-    window.addEventListener("wellqc_user_updated", loadUserProfile);
-    return () => {
-      active = false;
-      window.removeEventListener("wellqc_user_updated", loadUserProfile);
-    };
-  }, []);
-
-  const isFreeTier = userProfile.tier === "FREE" && userProfile.role !== "ADMIN";
-  const isAdmin = userProfile.role === "ADMIN";
+  const userTier = (currentUser?.tier || "").toUpperCase();
+  const userRole = (currentUser?.role || "USER").toUpperCase();
+  const isFreeTier =
+    Boolean(currentUser) &&
+    !["PRO", "TEAM", "ENTERPRISE"].includes(userTier) &&
+    userRole !== "ADMIN";
+  const canPurgeWells = Boolean(currentUser);
 
   // Feedback banner state
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
@@ -111,6 +88,8 @@ export function UploadedFilesTable({
   useEffect(() => {
     let ignore = false;
     async function fetchWells() {
+      setError("");
+      setIsRefreshing(true);
       try {
         const response = await fetch("/api/wells", { cache: "no-store" });
         const res = await safeReadJson<{ wells: WellListItem[] }>(response, "Unable to load uploaded files.");
@@ -126,6 +105,7 @@ export function UploadedFilesTable({
       } finally {
         if (!ignore) {
           setIsLoading(false);
+          setIsRefreshing(false);
         }
       }
     }
@@ -157,8 +137,26 @@ export function UploadedFilesTable({
     });
   }, [wells, deferredSearchQuery, gradeFilter]);
 
-  // Selection calculations
+  // Selection calculations — prune hidden selections whenever filteredWells changes
   const filteredWellIds = useMemo(() => filteredWells.map((w) => w.id), [filteredWells]);
+  useEffect(() => {
+    const visibleSet = new Set(filteredWellIds);
+    queueMicrotask(() => {
+      setSelectedIds((prev) => {
+        if (prev.size === 0) return prev;
+        let changed = false;
+        const next = new Set<string>();
+        for (const id of prev) {
+          if (visibleSet.has(id)) {
+            next.add(id);
+          } else {
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    });
+  }, [filteredWellIds]);
   const isAllSelected = filteredWellIds.length > 0 && filteredWellIds.every((id) => selectedIds.has(id));
   const isSomeSelected = selectedIds.size > 0 && !isAllSelected;
 
@@ -183,15 +181,8 @@ export function UploadedFilesTable({
   };
 
 
-  // Single Delete
+  // Single Delete (NUPRC PIA 2021 Right-to-Purge: owner, ORG_ADMIN, or ADMIN)
   const handleDeleteWell = async (well: WellListItem) => {
-    if (!isAdmin) {
-      setFeedback({
-        type: "error",
-        message: "Access denied: Only system administrators are authorized to delete well assets to prevent quota manipulation and preserve compliance audit trails.",
-      });
-      return;
-    }
     setDeletingId(well.id);
     try {
       const response = await fetch(`/api/wells/${encodeURIComponent(well.id)}`, {
@@ -199,7 +190,7 @@ export function UploadedFilesTable({
       });
       if (!response.ok) {
         const errorData = await response.json().catch(() => null);
-        throw new Error(errorData?.detail || `Failed to delete well (HTTP ${response.status})`);
+        throw new Error(errorData?.detail || `Failed to purge well (HTTP ${response.status})`);
       }
       setWells((prev) => prev.filter((w) => w.id !== well.id));
       setSelectedIds((prev) => {
@@ -207,31 +198,32 @@ export function UploadedFilesTable({
         next.delete(well.id);
         return next;
       });
+      // Purge matching local browser cache entries
+      try {
+        const lastId = localStorage.getItem("wellqc_last_inspected_well_id");
+        if (lastId === well.id) {
+          localStorage.removeItem("wellqc_last_inspected_well");
+          localStorage.removeItem("wellqc_last_inspected_well_id");
+        }
+      } catch {}
       setDeleteConfirmWell(null);
       setFeedback({
         type: "success",
-        message: `Well "${well.name}" and its associated LAS logs were successfully deleted.`,
+        message: `Well "${well.name}" and its raw LAS files were permanently purged from database and object storage.`,
       });
       setTimeout(() => setFeedback(null), 5000);
     } catch (err) {
       setFeedback({
         type: "error",
-        message: err instanceof Error ? err.message : "Failed to delete well.",
+        message: err instanceof Error ? err.message : "Failed to purge well.",
       });
     } finally {
       setDeletingId(null);
     }
   };
 
-  // Bulk Delete
+  // Bulk Delete (NUPRC PIA 2021 Right-to-Purge)
   const handleBulkDeleteConfirm = async () => {
-    if (!isAdmin) {
-      setFeedback({
-        type: "error",
-        message: "Access denied: Only system administrators are authorized to perform bulk deletion of well assets.",
-      });
-      return;
-    }
     const idsToDelete = Array.from(selectedIds);
     if (idsToDelete.length === 0) return;
 
@@ -248,10 +240,10 @@ export function UploadedFilesTable({
         deletedCount: number;
         deletedIds: string[];
         message: string;
-      }>(response, "Failed to bulk delete wells.");
+      }>(response, "Failed to bulk purge wells.");
 
       if (!response.ok || !res.data) {
-        throw new Error(res.error || `Bulk deletion failed (HTTP ${response.status})`);
+        throw new Error(res.error || `Bulk purge failed (HTTP ${response.status})`);
       }
 
       const deletedCount = res.data.deletedCount || idsToDelete.length;
@@ -260,10 +252,17 @@ export function UploadedFilesTable({
       setWells((prev) => prev.filter((w) => !deletedSet.has(w.id)));
       setSelectedIds(new Set());
       setIsBulkDeleteModalOpen(false);
+      try {
+        const lastId = localStorage.getItem("wellqc_last_inspected_well_id");
+        if (lastId && deletedSet.has(lastId)) {
+          localStorage.removeItem("wellqc_last_inspected_well");
+          localStorage.removeItem("wellqc_last_inspected_well_id");
+        }
+      } catch {}
 
       setFeedback({
         type: "success",
-        message: `Successfully deleted ${deletedCount} well asset${deletedCount === 1 ? "" : "s"} and their associated LAS logs.`,
+        message: `Permanently purged ${deletedCount} well asset${deletedCount === 1 ? "" : "s"} from database and object storage.`,
       });
       setTimeout(() => setFeedback(null), 6000);
     } catch (err) {
@@ -307,8 +306,8 @@ export function UploadedFilesTable({
             className="px-3 py-1.5 rounded-xl bg-wellqc-card hover:bg-slate-800 border border-wellqc-border hover:border-cyan-500/40 text-slate-300 hover:text-white font-mono text-xs transition-colors flex items-center space-x-1.5 disabled:opacity-50"
             title="Refresh wells list"
           >
-            <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 ${isLoading ? "animate-spin" : ""}`} />
-            <span>Refresh</span>
+            <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 ${(isLoading || isRefreshing) ? "animate-spin" : ""}`} />
+            <span>{isRefreshing ? "Refreshing…" : "Refresh"}</span>
           </button>
         </div>
       </div>
@@ -370,8 +369,8 @@ export function UploadedFilesTable({
         </div>
       </div>
 
-      {/* Bulk Action Banner (Admins Only - Appears when items are selected) */}
-      {isAdmin && selectedIds.size > 0 && (
+      {/* Bulk Action Banner (NUPRC Right-to-Purge - Appears when items are selected) */}
+      {canPurgeWells && selectedIds.size > 0 && (
         <div className="bg-gradient-to-r from-cyan-950/80 via-slate-900 to-slate-900 border border-cyan-500/40 p-3 rounded-xl flex flex-wrap items-center justify-between gap-3 shadow-lg">
           <div className="flex items-center space-x-3 text-xs font-mono">
             <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-pulse shrink-0" />
@@ -443,8 +442,8 @@ export function UploadedFilesTable({
             <table className="w-full text-left text-xs font-mono">
               <thead className="bg-wellqc-card/90 border-b border-wellqc-border text-slate-400 uppercase text-[10px] tracking-wider">
                 <tr>
-                  {/* Select All Checkbox (Admins Only) */}
-                  {isAdmin && (
+                  {/* Select All Checkbox */}
+                  {canPurgeWells && (
                     <th className="p-3.5 w-10 text-center">
                       <button
                         type="button"
@@ -493,8 +492,8 @@ export function UploadedFilesTable({
                           : ""
                       }`}
                     >
-                      {/* Row Checkbox (Admins Only) */}
-                      {isAdmin && (
+                      {/* Row Checkbox */}
+                      {canPurgeWells && (
                         <td className="p-3.5 text-center">
                           <button
                             type="button"
@@ -545,12 +544,33 @@ export function UploadedFilesTable({
 
                       {/* Depth Interval */}
                       <td className="p-3.5 text-slate-300 whitespace-nowrap">
-                        <div>
-                          {well.tdFt ? `TD: ${well.tdFt.toLocaleString()} ${well.depthUnit || "FT"}` : "Interval logged"}
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          {well.depthUnit || "FT"}
-                        </div>
+                        {(() => {
+                          const unit = well.depthUnit || "FT";
+                          const hasNativeRange =
+                            typeof well.startDepth === "number" && typeof well.stopDepth === "number";
+                          const stopVal =
+                            typeof well.stopDepth === "number"
+                              ? well.stopDepth
+                              : well.tdFt
+                                ? well.tdFt
+                                : null;
+                          const displayUnit =
+                            typeof well.stopDepth === "number" ? unit : "FT";
+                          return (
+                            <>
+                              <div>
+                                {stopVal !== null
+                                  ? `TD: ${stopVal.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${displayUnit}`
+                                  : "Interval logged"}
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                {hasNativeRange
+                                  ? `${well.startDepth!.toLocaleString(undefined, { maximumFractionDigits: 2 })} – ${well.stopDepth!.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${unit} logged`
+                                  : `${displayUnit} logged`}
+                              </div>
+                            </>
+                          );
+                        })()}
                       </td>
 
                       {/* Curves / Points */}
@@ -650,14 +670,14 @@ export function UploadedFilesTable({
                             <Layers className="w-3.5 h-3.5 text-slate-300" />
                           </Link>
 
-                          {/* Delete Single Button (Admins Only) */}
-                          {isAdmin && (
+                          {/* Delete Single Button (NUPRC Right-to-Purge) */}
+                          {canPurgeWells && (
                             <button
                               type="button"
                               onClick={() => setDeleteConfirmWell(well)}
                               disabled={deletingId === well.id}
-                              className="p-1.5 rounded-lg bg-wellqc-card hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 border border-wellqc-border hover:border-rose-500/40 transition-colors disabled:opacity-50"
-                              title="Delete well"
+                              className="p-1.5 rounded-lg bg-wellqc-card hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 border border-wellqc-border hover:border-rose-500/40 transition-colors disabled:opacity-50 cursor-pointer"
+                              title="Permanently purge well & LAS files (NUPRC PIA 2021)"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>

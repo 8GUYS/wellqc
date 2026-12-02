@@ -106,9 +106,11 @@ async def initialize_payment(
             detail=str(ve),
         )
     except Exception as exc:
+        import logging
+        logging.getLogger("uvicorn.error").error("Payment initialization error: %s", exc, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Unable to initialize payment checkout: {str(exc)}",
+            detail="Unable to initialize payment checkout right now. Please try again.",
         )
 
 
@@ -164,9 +166,11 @@ async def verify_payment(
             detail=str(ve),
         )
     except Exception as exc:
+        import logging
+        logging.getLogger("uvicorn.error").error("Payment verification error: %s", exc, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Payment verification failed: {str(exc)}",
+            detail="Payment verification failed due to a temporary server error. Please try again.",
         )
 
 

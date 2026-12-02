@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback, useSyncExternalStore } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef, useSyncExternalStore } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { AppShell } from "@/components/layout/app-shell";
@@ -46,6 +46,7 @@ import {
   Database,
   Eye,
   Box,
+  GripVertical,
 } from "lucide-react";
 import { PaystackUpgradeModal } from "@/components/payments/paystack-upgrade-modal";
 
@@ -493,6 +494,49 @@ export default function QAEngineWorkspace() {
   const [isUploadingToDb, setIsUploadingToDb] = useState<boolean>(false);
   const [uploadSuccessWell, setUploadSuccessWell] = useState<{ id: string; name: string; qualityScore?: number } | null>(null);
   const [uploadDbError, setUploadDbError] = useState<string | null>(null);
+
+  // ─── Dynamic Resizable Split-Pane State (Section 2 Fixes <-> Live 3D Borehole) ───
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const [splitRatio, setSplitRatio] = useState<number>(() => {
+    if (typeof window === "undefined") return 56;
+    try {
+      const saved = parseFloat(localStorage.getItem("wellqc_qa_split_ratio") || "");
+      if (Number.isFinite(saved) && saved >= 32 && saved <= 74) return saved;
+    } catch { }
+    return 56;
+  });
+  const [isResizingSplit, setIsResizingSplit] = useState<boolean>(false);
+
+  const updateSplitRatio = useCallback((nextPct: number) => {
+    const clamped = Math.max(32, Math.min(74, Math.round(nextPct * 10) / 10));
+    setSplitRatio(clamped);
+    try {
+      localStorage.setItem("wellqc_qa_split_ratio", String(clamped));
+    } catch { }
+  }, []);
+
+  const handleSplitPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      setIsResizingSplit(true);
+      const onMove = (ev: PointerEvent) => {
+        const container = splitContainerRef.current;
+        if (!container) return;
+        const rect = container.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        const pct = ((ev.clientX - rect.left) / rect.width) * 100;
+        updateSplitRatio(pct);
+      };
+      const onUp = () => {
+        setIsResizingSplit(false);
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    },
+    [updateSplitRatio]
+  );
 
   // ─── Subscription & Paywall Gatekeeper State ──────────────────────────────
   const [userProfile, setUserProfile] = useState<{
@@ -1401,11 +1445,11 @@ export default function QAEngineWorkspace() {
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-bold text-white font-mono">Quality Engine Access Restricted</span>
                   <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                    FREE TIER
+                    LICENSE REQUIRED
                   </span>
                 </div>
                 <p className="text-xs text-slate-400 font-mono mt-0.5">
-                  Automated petrophysical repairs and AI imputation are available exclusively on WellQC Pro.
+                  Automated petrophysical repairs and AI imputation require an active WellQC+ commercial license.
                 </p>
               </div>
             </div>
@@ -1433,9 +1477,8 @@ export default function QAEngineWorkspace() {
                 Unlock Automated Repairs &amp; NUPRC Compliance
               </h1>
               <p className="text-sm text-slate-300 leading-relaxed font-sans">
-                You are currently on the <span className="text-cyan-400 font-bold font-mono">Free Tier</span>.
-                You can upload and detect wireline anomalies without limits on the Data Upload page.
-                To execute verified non-destructive despiking, physical clipping, multi-curve gap imputation, and download certified CWLS LAS 2.0 logs, upgrade to WellQC Pro.
+                Your account does not currently have an <span className="text-cyan-400 font-bold font-mono">active commercial license</span>.
+                Activate a Professional or Team Workspace license to unlock unlimited LAS ingestion, verified non-destructive despiking, physical clipping, multi-curve gap imputation, and certified CWLS LAS 2.0 exports.
               </p>
             </div>
 
@@ -1684,18 +1727,26 @@ export default function QAEngineWorkspace() {
           </div>
         </section>
 
-        {/* ─── SECTION 2: Review and approve fixes + Live 3D Borehole Companion ─── */}
+        {/* ─── SECTION 2: Review and approve fixes + Live 3D Borehole Companion (Resizable Split) ─── */}
         <div
+          ref={splitContainerRef}
+          style={
+            hasSelectedWell && show3DCompanion && live3DState.curvesData.depth.length >= 2
+              ? ({ "--qa-left-w": `${splitRatio}%` } as React.CSSProperties)
+              : undefined
+          }
           className={
-            hasSelectedWell && show3DCompanion
-              ? "grid grid-cols-1 lg:grid-cols-12 gap-5 items-start"
+            hasSelectedWell && show3DCompanion && live3DState.curvesData.depth.length >= 2
+              ? `flex flex-col lg:flex-row lg:items-start gap-5 lg:gap-0 ${isResizingSplit ? "select-none cursor-col-resize" : ""}`
               : "space-y-5"
           }
         >
         <section
           className={`${
-            hasSelectedWell && show3DCompanion ? "lg:col-span-7" : ""
-          } bg-wellqc-panel border border-wellqc-border rounded-2xl p-3.5 sm:p-5 space-y-4`}
+            hasSelectedWell && show3DCompanion && live3DState.curvesData.depth.length >= 2
+              ? "w-full lg:w-[var(--qa-left-w)] lg:shrink-0"
+              : "w-full"
+          } bg-wellqc-panel border border-wellqc-border rounded-2xl p-3.5 sm:p-5 space-y-4 min-w-0`}
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-wellqc-border/60 pb-3">
             <div>
@@ -1707,19 +1758,46 @@ export default function QAEngineWorkspace() {
               </p>
             </div>
             {hasSelectedWell && (
-              <button
-                type="button"
-                onClick={() => setShow3DCompanion((prev) => !prev)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-mono font-bold border transition-all shrink-0 ${
-                  show3DCompanion
-                    ? "bg-cyan-500/15 border-cyan-500/40 text-cyan-300"
-                    : "bg-wellqc-dark border-wellqc-border text-slate-400 hover:text-white"
-                }`}
-                title="Toggle side-by-side Live 3D Borehole View"
-              >
-                <Box className="w-3.5 h-3.5" />
-                <span>{show3DCompanion ? "Hide 3D View" : "Show Live 3D View"}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {show3DCompanion && live3DState.curvesData.depth.length >= 2 && (
+                  <div
+                    className="hidden lg:flex items-center bg-wellqc-dark border border-wellqc-border rounded-xl p-0.5 font-mono text-[10px]"
+                    title="Quickly resize Fixes vs 3D Borehole split (or drag the center divider)"
+                  >
+                    {[
+                      { label: "Wide Fixes", pct: 68 },
+                      { label: "50/50", pct: 50 },
+                      { label: "Wide 3D", pct: 38 },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => updateSplitRatio(preset.pct)}
+                        className={`px-2 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
+                          Math.abs(splitRatio - preset.pct) <= 3
+                            ? "bg-cyan-500/20 text-cyan-300"
+                            : "text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShow3DCompanion((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-mono font-bold border transition-all shrink-0 cursor-pointer ${
+                    show3DCompanion
+                      ? "bg-cyan-500/15 border-cyan-500/40 text-cyan-300"
+                      : "bg-wellqc-dark border-wellqc-border text-slate-400 hover:text-white"
+                  }`}
+                  title="Toggle side-by-side Live 3D Borehole View"
+                >
+                  <Box className="w-3.5 h-3.5" />
+                  <span>{show3DCompanion ? "Hide 3D View" : "Show Live 3D View"}</span>
+                </button>
+              </div>
             )}
           </div>
 
@@ -2219,9 +2297,34 @@ export default function QAEngineWorkspace() {
           </div>
         </section>
 
+        {/* Draggable Split-Pane Divider (Desktop lg+) */}
+        {hasSelectedWell && show3DCompanion && live3DState.curvesData.depth.length >= 2 && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize Fixes and 3D Borehole panels"
+            onPointerDown={handleSplitPointerDown}
+            onDoubleClick={() => updateSplitRatio(56)}
+            title="Drag to resize panels • Double-click to reset (56% / 44%)"
+            className="hidden lg:flex w-4 shrink-0 self-stretch items-start justify-center cursor-col-resize group select-none"
+          >
+            <div className="sticky top-1/2 -translate-y-1/2 flex flex-col items-center justify-center py-3 px-0.5 rounded-full transition-all">
+              <div
+                className={`w-1.5 h-16 rounded-full flex items-center justify-center transition-all ${
+                  isResizingSplit
+                    ? "bg-cyan-400 shadow-[0_0_12px_rgba(34,211,238,0.85)] w-2"
+                    : "bg-slate-700/80 group-hover:bg-cyan-400/90 group-hover:shadow-[0_0_10px_rgba(34,211,238,0.6)]"
+                }`}
+              >
+                <GripVertical className="w-3 h-3 text-slate-950 opacity-0 group-hover:opacity-100 transition-opacity" />
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Live 3D Borehole Companion Panel — smoothly glides with scroll & clicked anomalies */}
         {hasSelectedWell && show3DCompanion && live3DState.curvesData.depth.length >= 2 && (
-          <aside className="lg:col-span-5 lg:sticky lg:top-16 lg:max-h-[calc(100vh-5rem)] lg:overflow-y-auto custom-scrollbar space-y-3 rounded-2xl">
+          <aside className="w-full lg:flex-1 lg:min-w-0 lg:sticky lg:top-16 lg:max-h-[calc(100vh-5rem)] lg:overflow-y-auto custom-scrollbar space-y-3 rounded-2xl">
             <div className="bg-wellqc-panel border border-wellqc-border rounded-2xl p-3.5 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">

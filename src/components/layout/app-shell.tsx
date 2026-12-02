@@ -13,24 +13,13 @@ import {
 import { Sidebar } from "@/components/ui/sidebar";
 import { Header } from "@/components/ui/header";
 import { DashboardTour } from "@/components/dashboard/dashboard-tour";
+import { AppUser, UserContext } from "@/components/layout/user-context";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const [currentRole, setCurrentRole] = useState("USER");
-  const [currentUser, setCurrentUser] = useState<{
-    name: string;
-    email: string;
-    department: string;
-    organizationId?: string | null;
-    organizationName?: string | null;
-    orgRole?: string;
-    role?: string;
-    tier?: string;
-    avatarUrl?: string;
-    freeChecksUsed?: number;
-    ndaAcceptedAt?: string | null;
-  } | null>(null);
+  const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [isTourOpen, setIsTourOpen] = useState(false);
 
@@ -54,6 +43,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           return;
         }
 
+        // Enterprise License Enforcement: redirect unlicensed non-admin accounts to /pricing
+        const normalizedTier = (user.tier || "").toUpperCase();
+        const normalizedRole = (user.role || "").toUpperCase();
+        const isLicensedAccount =
+          normalizedRole === "ADMIN" ||
+          ["PRO", "TEAM", "ENTERPRISE"].includes(normalizedTier);
+        if (
+          !isLicensedAccount &&
+          pathname !== "/pricing" &&
+          pathname !== "/profile" &&
+          pathname !== "/upload" &&
+          pathname !== "/nda"
+        ) {
+          router.replace("/pricing?license=required");
+          return;
+        }
+
         // Multi-tenant isolation: if a different account is active, clear local workspaces
         try {
           const lastUserId = localStorage.getItem("wellqc_active_user_id");
@@ -68,14 +74,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         setCurrentRole(user.role || "USER");
         setCurrentUser({
+          id: user.id,
           name: user.name,
           email: user.email,
           department: user.department || "Subsurface Analytics",
           organizationId: user.organizationId || null,
           organizationName: user.organizationName || null,
           orgRole: user.orgRole || "MEMBER",
-          role: user.role || "USER",
-          tier: user.tier || "FREE",
+          role: (user.role || "USER").toUpperCase(),
+          tier: (user.tier || "FREE").toUpperCase(),
           avatarUrl: resolvedAvatar,
           freeChecksUsed: user.freeChecksUsed ?? 0,
           ndaAcceptedAt: user.ndaAcceptedAt || null,
@@ -136,6 +143,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   if (!currentUser) return <div className="min-h-screen bg-wellqc-dark" />;
 
   return (
+    <UserContext.Provider value={currentUser}>
     <div className="flex min-h-screen bg-wellqc-dark text-wellqc-text">
       <Sidebar
         currentRole={currentRole}
@@ -198,5 +206,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <DashboardTour isOpen={isTourOpen} onClose={() => setIsTourOpen(false)} />
     </div>
+    </UserContext.Provider>
   );
 }

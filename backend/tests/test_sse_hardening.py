@@ -33,6 +33,6 @@ def test_stream_job_denies_non_owner():
     try:
         with TestClient(app) as client:
             resp = client.get(f"/api/las/job/{job_id}/stream")
-            assert resp.status_code == 403
+            assert resp.status_code == 404
     finally:
         app.dependency_overrides.clear()

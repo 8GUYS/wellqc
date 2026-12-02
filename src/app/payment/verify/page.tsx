@@ -20,6 +20,14 @@ function PaymentVerifyContent() {
 
   const reference = searchParams.get("reference");
   const targetWellId = searchParams.get("wellId");
+  const isMockCheckout = searchParams.get("mock") === "true";
+
+  const tierDisplayName = (tier?: string) => {
+    const t = (tier || "PRO").toUpperCase();
+    if (t === "TEAM") return "WellQC+ Team Workspace";
+    if (t === "ENTERPRISE") return "WellQC+ Enterprise";
+    return "WellQC+ Professional";
+  };
 
   const [loading, setLoading] = useState(true);
   const [result, setResult] = useState<PaymentVerificationResponse | null>(null);
@@ -176,13 +184,13 @@ function PaymentVerifyContent() {
 
             <div className="space-y-1.5">
               <span className="text-[10px] font-mono uppercase font-bold tracking-wider text-emerald-400 block">
-                Settlement Confirmed
+                {isMockCheckout ? "Demo Sandbox Checkout Confirmed" : "Settlement Confirmed"}
               </span>
               <h2 className="text-xl font-black text-white tracking-tight">
-                Welcome to WellQC Pro!
+                Welcome to {tierDisplayName(result.tier)}!
               </h2>
               <p className="text-xs text-slate-300 leading-relaxed max-w-xs mx-auto">
-                Your subscription has been activated. You now have full access to automated petrophysical repair and NUPRC certification.
+                Your license has been activated. You now have full access to unlimited LAS ingestion, 3D Borehole inspection, automated petrophysical repair, and NUPRC certification.
               </p>
             </div>
 
@@ -207,7 +215,7 @@ function PaymentVerifyContent() {
               <div className="flex justify-between items-center text-slate-400">
                 <span>Status:</span>
                 <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">
-                  ACTIVE (PRO)
+                  ACTIVE ({(result.tier || "PRO").toUpperCase()})
                 </span>
               </div>
             </div>

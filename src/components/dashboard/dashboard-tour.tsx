@@ -1276,40 +1276,40 @@ function ComplianceReportSimulator() {
 
 /** 9. Pricing & Tier Switcher Simulator */
 function PricingTierSimulator() {
-  const [isPro, setIsPro] = useState(true);
+  const [isTeam, setIsTeam] = useState(true);
 
   return (
     <div className="bg-slate-950/70 p-3 sm:p-3.5 rounded-2xl border border-cyan-500/30 space-y-2.5">
       <div className="flex items-center justify-between text-[10px] font-mono font-bold uppercase">
-        <span className="text-cyan-400">Paystack Licensing:</span>
+        <span className="text-cyan-400">Enterprise Licensing:</span>
         <div className="flex items-center gap-1 bg-slate-900 p-0.5 rounded-lg border border-slate-800">
           <button
             type="button"
-            onClick={() => setIsPro(false)}
-            className={`px-2 py-0.5 rounded text-[10px] font-bold ${!isPro ? "bg-slate-700 text-white" : "text-slate-400"}`}
+            onClick={() => setIsTeam(false)}
+            className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${!isTeam ? "bg-slate-700 text-white" : "text-slate-400"}`}
           >
-            Free
+            Professional
           </button>
           <button
             type="button"
-            onClick={() => setIsPro(true)}
-            className={`px-2 py-0.5 rounded text-[10px] font-bold ${isPro ? "bg-cyan-500 text-slate-950" : "text-slate-400"}`}
+            onClick={() => setIsTeam(true)}
+            className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${isTeam ? "bg-cyan-500 text-slate-950" : "text-slate-400"}`}
           >
-            Pro
+            Team (10 Seats)
           </button>
         </div>
       </div>
 
       <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-mono space-y-1.5">
         <div className="flex items-center justify-between font-bold text-white">
-          <span>{isPro ? "WellQC+ Pro Subscription" : "Free Starter Tier"}</span>
-          <span className="text-cyan-300 font-mono">{isPro ? "₦75,000 / $49/mo" : "₦0 / Free"}</span>
+          <span>{isTeam ? "WellQC+ Team Workspace" : "WellQC+ Professional"}</span>
+          <span className="text-cyan-300 font-mono">{isTeam ? "₦890,000 / $590/mo" : "₦225,000 / $149/mo"}</span>
         </div>
         <div className="space-y-1 text-[11px] text-slate-300">
-          <div>• Quality Checks: <span className="text-cyan-300 font-bold">{isPro ? "Unlimited" : "3 Free Checks"}</span></div>
-          <div>• Anomaly Repair & Imputation: <span className="text-cyan-300 font-bold">{isPro ? "Full Spline / KNN ML" : "Read-Only"}</span></div>
-          <div>• Cleaned LAS & PDF Exports: <span className="text-cyan-300 font-bold">{isPro ? "Uncapped Direct" : "Gated"}</span></div>
-          <div>• Enterprise Team Invites: <span className="text-cyan-300 font-bold">{isPro ? "Multi-Seat Org Access" : "Single Seat"}</span></div>
+          <div>• Licensed Seats: <span className="text-cyan-300 font-bold">{isTeam ? "Up to 10 (Shared Org)" : "1 Workstation Seat"}</span></div>
+          <div>• 3D Borehole &amp; ML QA Engine: <span className="text-cyan-300 font-bold">Unlimited Full Access</span></div>
+          <div>• Cleaned LAS &amp; NUPRC WQC-08-A: <span className="text-cyan-300 font-bold">Uncapped Certified Exports</span></div>
+          <div>• Shared Company Workspace: <span className="text-cyan-300 font-bold">{isTeam ? "Shared Wells, Aliases & ORG_ADMIN" : "Personal Workspace"}</span></div>
         </div>
       </div>
     </div>

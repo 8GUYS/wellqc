@@ -21,6 +21,44 @@ interface PaystackUpgradeModalProps {
   targetWellId?: string;
 }
 
+const MODAL_PLAN_META: Record<
+  string,
+  { title: string; tierLabel: string; ngn: string; usd: string; period: string; badge: string }
+> = {
+  PRO_MONTHLY: {
+    title: "Activate WellQC+ Professional",
+    tierLabel: "Single Workstation · 1 Seat",
+    ngn: "₦225,000",
+    usd: "$149",
+    period: "/ month",
+    badge: "Billed Monthly",
+  },
+  PRO_ANNUAL: {
+    title: "Activate WellQC+ Professional",
+    tierLabel: "Single Workstation · 1 Seat",
+    ngn: "₦2,250,000",
+    usd: "$1,490",
+    period: "/ year",
+    badge: "Annual · 2 Months Free",
+  },
+  TEAM_MONTHLY: {
+    title: "Activate Team Workspace",
+    tierLabel: "Shared Company Workspace · 10 Seats",
+    ngn: "₦890,000",
+    usd: "$590",
+    period: "/ month",
+    badge: "Billed Monthly",
+  },
+  TEAM_ANNUAL: {
+    title: "Activate Team Workspace",
+    tierLabel: "Shared Company Workspace · 10 Seats",
+    ngn: "₦8,900,000",
+    usd: "$5,900",
+    period: "/ year",
+    badge: "Annual · 2 Months Free",
+  },
+};
+
 export function PaystackUpgradeModal({
   isOpen,
   onClose,
@@ -29,7 +67,8 @@ export function PaystackUpgradeModal({
   targetWellId,
 }: PaystackUpgradeModalProps) {
   const [currency, setCurrency] = useState<"NGN" | "USD">("NGN");
-  const [selectedPlan] = useState<string>(defaultPlanId);
+  const selectedPlan = defaultPlanId || "PRO_MONTHLY";
+  const planMeta = MODAL_PLAN_META[selectedPlan] || MODAL_PLAN_META.PRO_MONTHLY;
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -91,7 +130,7 @@ export function PaystackUpgradeModal({
       />
 
       {/* Modal Dialog */}
-      <div className="relative w-full max-w-lg bg-slate-900 border border-cyan-500/40 rounded-3xl shadow-2xl z-10 overflow-hidden text-slate-100 backdrop-blur-xl animate-in fade-in zoom-in-95 duration-200">
+      <div className="dark-surface relative w-full max-w-lg bg-slate-900 border border-cyan-500/40 rounded-3xl shadow-2xl z-10 overflow-hidden text-slate-100 backdrop-blur-xl animate-in fade-in zoom-in-95 duration-200">
         {/* Top Header Banner */}
         <div className="p-5 bg-gradient-to-r from-cyan-950/60 via-slate-900 to-slate-900 border-b border-slate-800 flex items-start justify-between">
           <div className="flex items-center space-x-3">
@@ -100,10 +139,10 @@ export function PaystackUpgradeModal({
             </div>
             <div>
               <span className="text-[10px] font-mono uppercase font-bold tracking-wider text-cyan-400 block">
-                WellQC Enterprise Licensing
+                WellQC+ Enterprise Licensing
               </span>
               <h2 className="text-lg font-black text-white tracking-tight">
-                Upgrade to WellQC Pro
+                {planMeta.title}
               </h2>
             </div>
           </div>
@@ -168,15 +207,15 @@ export function PaystackUpgradeModal({
             <div className="flex items-center justify-between mb-3">
               <div>
                 <span className="text-xs font-mono text-cyan-400 font-bold uppercase tracking-wider block">
-                  Professional Tier
+                  {planMeta.tierLabel}
                 </span>
                 <h3 className="text-xl font-extrabold text-white">
-                  {currency === "NGN" ? "₦75,000" : "$49"}{" "}
-                  <span className="text-xs font-normal text-slate-400 font-mono">/ month</span>
+                  {currency === "NGN" ? planMeta.ngn : planMeta.usd}{" "}
+                  <span className="text-xs font-normal text-slate-400 font-mono">{planMeta.period}</span>
                 </h3>
               </div>
               <span className="px-2.5 py-1 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-[10px] font-mono font-bold">
-                Billed Monthly
+                {planMeta.badge}
               </span>
             </div>
 

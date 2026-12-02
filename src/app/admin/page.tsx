@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback, useDeferredValue, useMemo } from "react";
 import { AppShell } from "@/components/layout/app-shell";
+import { AdminWorkspacesPanel } from "@/components/admin/admin-workspaces-panel";
 import { safeReadJson } from "@/lib/http-client";
 import { ActivityListItem } from "@/lib/api-types";
 import {
@@ -386,7 +387,7 @@ const PERMISSION_MATRIX: PermissionDef[] = [
 
 export default function AdminPanelPage() {
   const [users, setUsers] = useState<UserRecord[]>([]);
-  const [activeTab, setActiveTab] = useState<"USERS" | "PURCHASES" | "MATRIX" | "AUDIT" | "LEADS" | "INVITES" | "EMAIL" | "TOKENS" | "WEBHOOKS">("USERS");
+  const [activeTab, setActiveTab] = useState<"USERS" | "WORKSPACES" | "PURCHASES" | "MATRIX" | "AUDIT" | "LEADS" | "INVITES" | "EMAIL" | "TOKENS" | "WEBHOOKS">("USERS");
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -466,7 +467,7 @@ export default function AdminPanelPage() {
   const [inviteFormEmail, setInviteFormEmail] = useState("");
   const [inviteFormCompany, setInviteFormCompany] = useState("");
   const [inviteFormContactName, setInviteFormContactName] = useState("");
-  const [inviteFormPlanTier, setInviteFormPlanTier] = useState<"PRO" | "ENTERPRISE">("PRO");
+  const [inviteFormPlanTier, setInviteFormPlanTier] = useState<"PRO" | "TEAM" | "ENTERPRISE">("TEAM");
   const [inviteFormExpiryDays, setInviteFormExpiryDays] = useState(7);
   const [inviteFormMaxSeats, setInviteFormMaxSeats] = useState(1);
   const [inviteFormNotes, setInviteFormNotes] = useState("");
@@ -602,6 +603,25 @@ export default function AdminPanelPage() {
     } finally {
       setIsLoadingPurchases(false);
     }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/admin/purchases", { cache: "no-store" });
+        const result = await safeReadJson<{ summary?: PurchasesSummary; purchases?: PurchaseRecord[] }>(res);
+        if (active && result.ok && result.data) {
+          if (result.data.summary) setPurchasesSummary(result.data.summary);
+          if (Array.isArray(result.data.purchases)) setPurchases(result.data.purchases);
+        }
+      } catch {
+        // ignore transient error
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, []);
 
   function exportPurchasesCSV() {
@@ -849,6 +869,22 @@ export default function AdminPanelPage() {
       loadInvites();
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Error revoking invite.", false);
+    }
+  }
+
+  async function handleExtendInvite(id: string, expiryDays = 7) {
+    try {
+      const res = await fetch(`/api/admin/invites/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expiryDays, reactivate: true }),
+      });
+      const result = await safeReadJson<{ success?: boolean; message?: string }>(res);
+      if (!result.ok) throw new Error(result.error || "Failed to extend invite.");
+      showToast(`Invitation extended & active for ${expiryDays} days.`);
+      loadInvites();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Error extending invite.", false);
     }
   }
 
@@ -1574,6 +1610,12 @@ export default function AdminPanelPage() {
             label={`Users (${users.length})`}
           />
           <WorkstationTabButton
+            active={activeTab === "WORKSPACES"}
+            onClick={() => setActiveTab("WORKSPACES")}
+            icon={<Building2 className="w-3.5 h-3.5 text-emerald-400" />}
+            label="Workspaces"
+          />
+          <WorkstationTabButton
             active={activeTab === "PURCHASES"}
             onClick={() => {
               setActiveTab("PURCHASES");
@@ -2020,7 +2062,7 @@ export default function AdminPanelPage() {
                   ₦{(purchasesSummary?.totalProSettledAmountNgn ?? 0).toLocaleString()}
                 </div>
                 <div className="text-[10px] text-slate-400 mt-0.5">
-                  or ${(purchasesSummary?.totalProSettledAmountUsd ?? 0).toLocaleString()} USD
+                  + ${(purchasesSummary?.totalProSettledAmountUsd ?? 0).toLocaleString()} USD settled
                 </div>
               </div>
             </div>
@@ -2863,6 +2905,24 @@ export default function AdminPanelPage() {
           );
         })()}
 
+        {/* ── TAB: COMPANY WORKSPACES CRUD ─────────────────────────────────────────── */}
+        {activeTab === "WORKSPACES" && (
+          <AdminWorkspacesPanel
+            onQuickInvite={(company, tier) => {
+              setInviteFormEmail("");
+              setInviteFormCompany(company);
+              setInviteFormContactName("");
+              setInviteFormLeadId(null);
+              setInviteFormPlanTier(tier);
+              setInviteFormMaxSeats(tier === "PRO" ? 1 : tier === "TEAM" ? 10 : 50);
+              setInviteFormExpiryDays(7);
+              setInviteFormNotes("");
+              setGeneratedInviteUrl(null);
+              setIsInviteModalOpen(true);
+            }}
+          />
+        )}
+
         {/* ── TAB: WORKSTATION CLIENT INVITES ────────────────────────────────────────── */}
         {activeTab === "INVITES" && (() => {
           const totalCount = invites.length;
@@ -3048,6 +3108,17 @@ export default function AdminPanelPage() {
                                 </>
                               )}
                             </button>
+
+                            {!isAccepted && (
+                              <button
+                                type="button"
+                                onClick={() => handleExtendInvite(inv.id, 7)}
+                                className="px-2.5 py-1.5 rounded bg-cyan-950/60 hover:bg-cyan-900/80 text-cyan-300 border border-cyan-800/60 text-xs inline-flex items-center gap-1 transition-colors cursor-pointer"
+                              >
+                                <Calendar className="w-3.5 h-3.5" />
+                                <span>{isPending ? "+7d Extend" : "Reactivate (+7d)"}</span>
+                              </button>
+                            )}
 
                             {isPending && (
                               <button
@@ -4008,11 +4079,16 @@ export default function AdminPanelPage() {
                     <label className="text-slate-300 font-bold block text-xs">Plan Tier</label>
                     <select
                       value={inviteFormPlanTier}
-                      onChange={(e) => setInviteFormPlanTier(e.target.value as "PRO" | "ENTERPRISE")}
+                      onChange={(e) => {
+                        const next = e.target.value as "PRO" | "TEAM" | "ENTERPRISE";
+                        setInviteFormPlanTier(next);
+                        setInviteFormMaxSeats(next === "PRO" ? 1 : next === "TEAM" ? 10 : 50);
+                      }}
                       className="w-full bg-slate-950 border border-slate-700 rounded px-3 py-2 text-xs text-white outline-none focus:border-purple-500 cursor-pointer"
                     >
-                      <option value="PRO">PRO Tier (Workstation)</option>
-                      <option value="ENTERPRISE">ENTERPRISE (Full Suite)</option>
+                      <option value="PRO">PRO Tier (1 Seat)</option>
+                      <option value="TEAM">TEAM Workspace (10 Seats)</option>
+                      <option value="ENTERPRISE">ENTERPRISE (Custom Fleet)</option>
                     </select>
                   </div>
 

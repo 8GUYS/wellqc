@@ -11,7 +11,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from backend.app.core.database import Base, get_db
-from backend.app.models.models import CustomAlias
+from backend.app.core.config import settings
+from backend.app.core.security import create_session_token, hash_password
+from backend.app.models.models import CustomAlias, User
 
 TEST_DB_URL = "sqlite:///:memory:"
 engine = create_engine(
@@ -33,7 +35,31 @@ def setup_aliases():
     app.dependency_overrides[get_db] = override_get_db
     Base.metadata.create_all(bind=engine)
     set_custom_aliases([])
+    db = TestingSessionLocal()
+    try:
+        user = User(
+            id="alias-test-user",
+            name="Dr. Evelyn Reed",
+            email="aliases@wellqc.test",
+            passwordHash=hash_password("Pass1234!"),
+            role="USER",
+            tier="PRO",
+            isEmailVerified=True,
+        )
+        db.add(user)
+        db.commit()
+        token = create_session_token({
+            "id": user.id,
+            "name": user.name,
+            "email": user.email,
+            "role": user.role,
+            "tier": user.tier,
+        })
+        client.cookies.set(settings.SESSION_COOKIE_NAME, token)
+    finally:
+        db.close()
     yield
+    client.cookies.clear()
     Base.metadata.drop_all(bind=engine)
     app.dependency_overrides.pop(get_db, None)
     set_custom_aliases([])

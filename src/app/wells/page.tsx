@@ -3,6 +3,7 @@
 import { useEffect, useState, useMemo, useDeferredValue } from "react";
 import Link from "next/link";
 import { AppShell } from "@/components/layout/app-shell";
+import { useCurrentUser } from "@/components/layout/user-context";
 import { WellListItem } from "@/lib/api-types";
 import { safeReadJson } from "@/lib/http-client";
 import {
@@ -24,8 +25,10 @@ import {
   MinusSquare,
   UploadCloud,
   Lock,
+  Box,
 } from "lucide-react";
 import { PaystackUpgradeModal } from "@/components/payments/paystack-upgrade-modal";
+import { MultiWell3DPadViewer } from "@/components/well-log/multi-well-3d-pad-viewer";
 
 interface PersistedInspectedWell {
   id: string;
@@ -43,7 +46,8 @@ interface PersistedInspectedWell {
   inspectedAt?: string;
 }
 
-export default function WellAssetsManagementPage() {
+function WellAssetsContent() {
+  const currentUser = useCurrentUser();
   const [wells, setWells] = useState<WellListItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
@@ -60,8 +64,7 @@ export default function WellAssetsManagementPage() {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed && parsed.id && parsed.name) {
-          // eslint-disable-next-line react-hooks/set-state-in-effect
-          setPersistedWell(parsed);
+          queueMicrotask(() => setPersistedWell(parsed));
         }
       }
     } catch { }
@@ -102,45 +105,21 @@ export default function WellAssetsManagementPage() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isBulkDeleteModalOpen, setIsBulkDeleteModalOpen] = useState(false);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  const [pad3DOpen, setPad3DOpen] = useState(false);
 
   // Single Delete state
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteConfirmWell, setDeleteConfirmWell] = useState<WellListItem | null>(null);
 
-  // User Profile & License Gatekeeper State
-  const [userProfile, setUserProfile] = useState<{
-    tier: string;
-    role: string;
-  }>({ tier: "FREE", role: "USER" });
+  // Shared user context (single /api/auth/me fetch from AppShell — zero Pro-lock flicker)
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [targetUpgradeWellId, setTargetUpgradeWellId] = useState<string | undefined>(undefined);
-
-  useEffect(() => {
-    let active = true;
-    async function loadUserProfile() {
-      try {
-        const res = await fetch("/api/auth/me", { cache: "no-store" });
-        if (res.ok) {
-          const { user } = await res.json();
-          if (active && user) {
-            setUserProfile({
-              tier: (user.tier || "FREE").toUpperCase(),
-              role: (user.role || "USER").toUpperCase(),
-            });
-          }
-        }
-      } catch { }
-    }
-    loadUserProfile();
-    window.addEventListener("wellqc_user_updated", loadUserProfile);
-    return () => {
-      active = false;
-      window.removeEventListener("wellqc_user_updated", loadUserProfile);
-    };
-  }, []);
-
-  const isFreeTier = userProfile.tier === "FREE" && userProfile.role !== "ADMIN";
-  const isAdmin = userProfile.role === "ADMIN";
+  const userTier = (currentUser?.tier || "").toUpperCase();
+  const userRole = (currentUser?.role || "USER").toUpperCase();
+  const isFreeTier =
+    Boolean(currentUser) &&
+    !["PRO", "TEAM", "ENTERPRISE"].includes(userTier) &&
+    userRole !== "ADMIN";
 
   // Feedback banner state
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
@@ -232,15 +211,8 @@ export default function WellAssetsManagementPage() {
     });
   };
 
-  // Single Delete
+  // Single Delete (NUPRC PIA 2021 Right-to-Purge: owner, ORG_ADMIN, or ADMIN)
   const handleDeleteWell = async (well: WellListItem) => {
-    if (!isAdmin) {
-      setFeedback({
-        type: "error",
-        message: "Access denied: Only system administrators are authorized to delete well assets to prevent quota manipulation and preserve compliance audit trails.",
-      });
-      return;
-    }
     setDeletingId(well.id);
     try {
       const response = await fetch(`/api/wells/${encodeURIComponent(well.id)}`, {
@@ -248,7 +220,7 @@ export default function WellAssetsManagementPage() {
       });
       if (!response.ok) {
         const errorData = await response.json().catch(() => null);
-        throw new Error(errorData?.detail || `Failed to delete well (HTTP ${response.status})`);
+        throw new Error(errorData?.detail || `Failed to purge well (HTTP ${response.status})`);
       }
       setWells((prev) => prev.filter((w) => w.id !== well.id));
       setSelectedIds((prev) => {
@@ -256,31 +228,27 @@ export default function WellAssetsManagementPage() {
         next.delete(well.id);
         return next;
       });
+      if (persistedWell?.id === well.id) {
+        handleClearPersistedWell();
+      }
       setDeleteConfirmWell(null);
       setFeedback({
         type: "success",
-        message: `Well "${well.name}" and its associated LAS files were successfully deleted.`,
+        message: `Well "${well.name}" and its raw LAS files were permanently purged from database and object storage.`,
       });
       setTimeout(() => setFeedback(null), 5000);
     } catch (err) {
       setFeedback({
         type: "error",
-        message: err instanceof Error ? err.message : "Failed to delete well.",
+        message: err instanceof Error ? err.message : "Failed to purge well.",
       });
     } finally {
       setDeletingId(null);
     }
   };
 
-  // Bulk Delete
+  // Bulk Delete (NUPRC PIA 2021 Right-to-Purge)
   const handleBulkDeleteConfirm = async () => {
-    if (!isAdmin) {
-      setFeedback({
-        type: "error",
-        message: "Access denied: Only system administrators are authorized to perform bulk deletion of well assets.",
-      });
-      return;
-    }
     const idsToDelete = Array.from(selectedIds);
     if (idsToDelete.length === 0) return;
 
@@ -297,14 +265,17 @@ export default function WellAssetsManagementPage() {
         deletedCount: number;
         deletedIds: string[];
         message: string;
-      }>(response, "Failed to bulk delete wells.");
+      }>(response, "Failed to bulk purge wells.");
 
       if (!response.ok || !res.data) {
-        throw new Error(res.error || `Bulk deletion failed (HTTP ${response.status})`);
+        throw new Error(res.error || `Bulk purge failed (HTTP ${response.status})`);
       }
 
       const deletedCount = res.data.deletedCount || idsToDelete.length;
       const deletedSet = new Set(res.data.deletedIds || idsToDelete);
+      if (persistedWell && deletedSet.has(persistedWell.id)) {
+        handleClearPersistedWell();
+      }
 
       setWells((prev) => prev.filter((w) => !deletedSet.has(w.id)));
       setSelectedIds(new Set());
@@ -326,8 +297,7 @@ export default function WellAssetsManagementPage() {
   };
 
   return (
-    <AppShell>
-      <div className="space-y-6 pb-20">
+    <div className="space-y-6 pb-20">
         {/* Page Header */}
         <header className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-wellqc-panel border border-wellqc-border p-5 rounded-2xl shadow-xl">
           <div className="flex items-center space-x-3.5">
@@ -349,7 +319,21 @@ export default function WellAssetsManagementPage() {
             </div>
           </div>
 
-          <div className="flex items-center space-x-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {wells.length >= 2 && (
+              <button
+                type="button"
+                onClick={() => setPad3DOpen(true)}
+                className="px-3.5 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 hover:text-white font-mono font-bold text-xs transition-colors flex items-center space-x-1.5 cursor-pointer"
+                title="Open 2–5 wells side-by-side in a shared 3D subsurface pad with formation correlation ribbons"
+              >
+                <Box className="w-3.5 h-3.5 text-cyan-400" />
+                <span>
+                  3D Pad View ({selectedIds.size >= 2 ? Math.min(5, selectedIds.size) : Math.min(5, wells.length)})
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={loadWells}
@@ -579,8 +563,8 @@ export default function WellAssetsManagementPage() {
           </div>
         </div>
 
-        {/* Bulk Action Toolbar (Admins Only) */}
-        {isAdmin && selectedIds.size > 0 && (
+        {/* Bulk Action Toolbar (NUPRC Right-to-Purge & Multi-Well 3D Pad) */}
+        {selectedIds.size > 0 && (
           <div className="bg-gradient-to-r from-cyan-950/80 via-slate-900 to-slate-900 border border-cyan-500/40 p-3 rounded-xl flex flex-wrap items-center justify-between gap-3 shadow-lg">
             <div className="flex items-center space-x-3 text-xs font-mono">
               <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-pulse shrink-0" />
@@ -659,25 +643,23 @@ export default function WellAssetsManagementPage() {
               <table className="w-full text-left text-xs font-mono">
                 <thead className="bg-wellqc-card/90 border-b border-wellqc-border text-slate-400 uppercase text-[10px] tracking-wider">
                   <tr>
-                    {/* Header Checkbox (Admins Only) */}
-                    {isAdmin && (
-                      <th className="p-3.5 w-10 text-center">
-                        <button
-                          type="button"
-                          onClick={toggleSelectAll}
-                          className="text-slate-400 hover:text-cyan-400 transition-colors flex items-center justify-center mx-auto"
-                          title={isAllSelected ? "Deselect all files" : "Select all files in view"}
-                        >
-                          {isAllSelected ? (
-                            <CheckSquare className="w-4 h-4 text-cyan-400" />
-                          ) : isSomeSelected ? (
-                            <MinusSquare className="w-4 h-4 text-cyan-400" />
-                          ) : (
-                            <Square className="w-4 h-4 text-slate-500" />
-                          )}
-                        </button>
-                      </th>
-                    )}
+                    {/* Header Checkbox (NUPRC Purge & Multi-Well 3D Pad Selection) */}
+                    <th className="p-3.5 w-10 text-center">
+                      <button
+                        type="button"
+                        onClick={toggleSelectAll}
+                        className="text-slate-400 hover:text-cyan-400 transition-colors flex items-center justify-center mx-auto cursor-pointer"
+                        title={isAllSelected ? "Deselect all files" : "Select all files in view"}
+                      >
+                        {isAllSelected ? (
+                          <CheckSquare className="w-4 h-4 text-cyan-400" />
+                        ) : isSomeSelected ? (
+                          <MinusSquare className="w-4 h-4 text-cyan-400" />
+                        ) : (
+                          <Square className="w-4 h-4 text-slate-500" />
+                        )}
+                      </button>
+                    </th>
                     <th className="p-3.5 min-w-[220px]">Well Asset &amp; File</th>
                     <th className="p-3.5 min-w-[140px]">Operator &amp; Field</th>
                     <th className="p-3.5 min-w-[120px]">Depth Interval</th>
@@ -709,22 +691,20 @@ export default function WellAssetsManagementPage() {
                             : "hover:bg-wellqc-card/40"
                         }`}
                       >
-                        {/* Row Checkbox (Admins Only) */}
-                        {isAdmin && (
-                          <td className="p-3.5 text-center">
-                            <button
-                              type="button"
-                              onClick={() => toggleSelectWell(well.id)}
-                              className="text-slate-400 hover:text-cyan-400 transition-colors flex items-center justify-center mx-auto"
-                            >
-                              {isSelected ? (
-                                <CheckSquare className="w-4 h-4 text-cyan-400" />
-                              ) : (
-                                <Square className="w-4 h-4 text-slate-600 group-hover:text-slate-400" />
-                              )}
-                            </button>
-                          </td>
-                        )}
+                        {/* Row Checkbox */}
+                        <td className="p-3.5 text-center">
+                          <button
+                            type="button"
+                            onClick={() => toggleSelectWell(well.id)}
+                            className="text-slate-400 hover:text-cyan-400 transition-colors flex items-center justify-center mx-auto cursor-pointer"
+                          >
+                            {isSelected ? (
+                              <CheckSquare className="w-4 h-4 text-cyan-400" />
+                            ) : (
+                              <Square className="w-4 h-4 text-slate-600 group-hover:text-slate-400" />
+                            )}
+                          </button>
+                        </td>
 
                         {/* Well Name & File */}
                         <td className="p-3.5">
@@ -868,18 +848,16 @@ export default function WellAssetsManagementPage() {
                               <Layers className="w-3.5 h-3.5 text-slate-300" />
                             </Link>
 
-                            {/* Delete Single Button (Admins Only) */}
-                            {isAdmin && (
-                              <button
-                                type="button"
-                                onClick={() => setDeleteConfirmWell(well)}
-                                disabled={deletingId === well.id}
-                                className="p-1.5 rounded-lg bg-wellqc-card hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 border border-wellqc-border hover:border-rose-500/40 transition-colors disabled:opacity-50"
-                                title="Delete well"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
+                            {/* Delete Single Button (NUPRC Right-to-Purge) */}
+                            <button
+                              type="button"
+                              onClick={() => setDeleteConfirmWell(well)}
+                              disabled={deletingId === well.id}
+                              className="p-1.5 rounded-lg bg-wellqc-card hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 border border-wellqc-border hover:border-rose-500/40 transition-colors disabled:opacity-50 cursor-pointer"
+                              title="Permanently purge well & LAS files (NUPRC PIA 2021)"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           </div>
                         </td>
                       </tr>
@@ -1024,6 +1002,18 @@ export default function WellAssetsManagementPage() {
             </div>
           </div>
         )}
+        {/* Multi-Well 3D Pad / Field Offset Correlation Modal */}
+        {pad3DOpen && wells.length >= 2 && (
+          <MultiWell3DPadViewer
+            selectedWells={
+              selectedIds.size >= 2
+                ? wells.filter((w) => selectedIds.has(w.id)).slice(0, 5)
+                : wells.slice(0, 5)
+            }
+            onClose={() => setPad3DOpen(false)}
+          />
+        )}
+
         {/* Paystack License Upgrade Modal */}
         <PaystackUpgradeModal
           isOpen={upgradeModalOpen}
@@ -1033,6 +1023,13 @@ export default function WellAssetsManagementPage() {
           reason="Upgrade to WellQC Pro to access automated petrophysical repair, despiking, KNN/Spline null imputation, and certified exports."
         />
       </div>
+  );
+}
+
+export default function WellAssetsManagementPage() {
+  return (
+    <AppShell>
+      <WellAssetsContent />
     </AppShell>
   );
 }

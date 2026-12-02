@@ -186,5 +186,20 @@ def test_item4_and_7_batch_replay_owner_isolation_and_real_well_id(client):
         assert file_done["wellId"] is not None
         assert file_done["operator"] == "O'BRIEN OIL CO"
         assert file_done["curveCount"] >= 2
+
+        # NUPRC / PIA 2021 Right-to-Purge:
+        # 1. Another user must be blocked (403) from deleting owner's well
+        well_id = file_done["wellId"]
+        r_forbid = client.delete(f"/api/wells/{well_id}", cookies=other_cookies)
+        assert r_forbid.status_code == 403
+
+        # 2. The uploading owner can permanently purge their own well log (200)
+        r_owner_del = client.delete(f"/api/wells/{well_id}", cookies=owner_cookies)
+        assert r_owner_del.status_code == 200, r_owner_del.text
+        assert r_owner_del.json()["success"] is True
+
+        # 3. Verify well is completely gone from GET /api/wells/{well_id}
+        r_gone = client.get(f"/api/wells/{well_id}", cookies=owner_cookies)
+        assert r_gone.status_code == 404
     finally:
         db.close()

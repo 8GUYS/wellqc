@@ -63,7 +63,7 @@ export function UploadedFilesTable({
     Boolean(currentUser) &&
     !["PRO", "TEAM", "ENTERPRISE"].includes(userTier) &&
     userRole !== "ADMIN";
-  const isAdmin = userRole === "ADMIN";
+  const canPurgeWells = Boolean(currentUser);
 
   // Feedback banner state
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
@@ -181,15 +181,8 @@ export function UploadedFilesTable({
   };
 
 
-  // Single Delete
+  // Single Delete (NUPRC PIA 2021 Right-to-Purge: owner, ORG_ADMIN, or ADMIN)
   const handleDeleteWell = async (well: WellListItem) => {
-    if (!isAdmin) {
-      setFeedback({
-        type: "error",
-        message: "Access denied: Only system administrators are authorized to delete well assets to prevent quota manipulation and preserve compliance audit trails.",
-      });
-      return;
-    }
     setDeletingId(well.id);
     try {
       const response = await fetch(`/api/wells/${encodeURIComponent(well.id)}`, {
@@ -197,7 +190,7 @@ export function UploadedFilesTable({
       });
       if (!response.ok) {
         const errorData = await response.json().catch(() => null);
-        throw new Error(errorData?.detail || `Failed to delete well (HTTP ${response.status})`);
+        throw new Error(errorData?.detail || `Failed to purge well (HTTP ${response.status})`);
       }
       setWells((prev) => prev.filter((w) => w.id !== well.id));
       setSelectedIds((prev) => {
@@ -205,31 +198,32 @@ export function UploadedFilesTable({
         next.delete(well.id);
         return next;
       });
+      // Purge matching local browser cache entries
+      try {
+        const lastId = localStorage.getItem("wellqc_last_inspected_well_id");
+        if (lastId === well.id) {
+          localStorage.removeItem("wellqc_last_inspected_well");
+          localStorage.removeItem("wellqc_last_inspected_well_id");
+        }
+      } catch {}
       setDeleteConfirmWell(null);
       setFeedback({
         type: "success",
-        message: `Well "${well.name}" and its associated LAS logs were successfully deleted.`,
+        message: `Well "${well.name}" and its raw LAS files were permanently purged from database and object storage.`,
       });
       setTimeout(() => setFeedback(null), 5000);
     } catch (err) {
       setFeedback({
         type: "error",
-        message: err instanceof Error ? err.message : "Failed to delete well.",
+        message: err instanceof Error ? err.message : "Failed to purge well.",
       });
     } finally {
       setDeletingId(null);
     }
   };
 
-  // Bulk Delete
+  // Bulk Delete (NUPRC PIA 2021 Right-to-Purge)
   const handleBulkDeleteConfirm = async () => {
-    if (!isAdmin) {
-      setFeedback({
-        type: "error",
-        message: "Access denied: Only system administrators are authorized to perform bulk deletion of well assets.",
-      });
-      return;
-    }
     const idsToDelete = Array.from(selectedIds);
     if (idsToDelete.length === 0) return;
 
@@ -246,10 +240,10 @@ export function UploadedFilesTable({
         deletedCount: number;
         deletedIds: string[];
         message: string;
-      }>(response, "Failed to bulk delete wells.");
+      }>(response, "Failed to bulk purge wells.");
 
       if (!response.ok || !res.data) {
-        throw new Error(res.error || `Bulk deletion failed (HTTP ${response.status})`);
+        throw new Error(res.error || `Bulk purge failed (HTTP ${response.status})`);
       }
 
       const deletedCount = res.data.deletedCount || idsToDelete.length;
@@ -258,10 +252,17 @@ export function UploadedFilesTable({
       setWells((prev) => prev.filter((w) => !deletedSet.has(w.id)));
       setSelectedIds(new Set());
       setIsBulkDeleteModalOpen(false);
+      try {
+        const lastId = localStorage.getItem("wellqc_last_inspected_well_id");
+        if (lastId && deletedSet.has(lastId)) {
+          localStorage.removeItem("wellqc_last_inspected_well");
+          localStorage.removeItem("wellqc_last_inspected_well_id");
+        }
+      } catch {}
 
       setFeedback({
         type: "success",
-        message: `Successfully deleted ${deletedCount} well asset${deletedCount === 1 ? "" : "s"} and their associated LAS logs.`,
+        message: `Permanently purged ${deletedCount} well asset${deletedCount === 1 ? "" : "s"} from database and object storage.`,
       });
       setTimeout(() => setFeedback(null), 6000);
     } catch (err) {
@@ -368,8 +369,8 @@ export function UploadedFilesTable({
         </div>
       </div>
 
-      {/* Bulk Action Banner (Admins Only - Appears when items are selected) */}
-      {isAdmin && selectedIds.size > 0 && (
+      {/* Bulk Action Banner (NUPRC Right-to-Purge - Appears when items are selected) */}
+      {canPurgeWells && selectedIds.size > 0 && (
         <div className="bg-gradient-to-r from-cyan-950/80 via-slate-900 to-slate-900 border border-cyan-500/40 p-3 rounded-xl flex flex-wrap items-center justify-between gap-3 shadow-lg">
           <div className="flex items-center space-x-3 text-xs font-mono">
             <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-pulse shrink-0" />
@@ -441,8 +442,8 @@ export function UploadedFilesTable({
             <table className="w-full text-left text-xs font-mono">
               <thead className="bg-wellqc-card/90 border-b border-wellqc-border text-slate-400 uppercase text-[10px] tracking-wider">
                 <tr>
-                  {/* Select All Checkbox (Admins Only) */}
-                  {isAdmin && (
+                  {/* Select All Checkbox */}
+                  {canPurgeWells && (
                     <th className="p-3.5 w-10 text-center">
                       <button
                         type="button"
@@ -491,8 +492,8 @@ export function UploadedFilesTable({
                           : ""
                       }`}
                     >
-                      {/* Row Checkbox (Admins Only) */}
-                      {isAdmin && (
+                      {/* Row Checkbox */}
+                      {canPurgeWells && (
                         <td className="p-3.5 text-center">
                           <button
                             type="button"
@@ -669,14 +670,14 @@ export function UploadedFilesTable({
                             <Layers className="w-3.5 h-3.5 text-slate-300" />
                           </Link>
 
-                          {/* Delete Single Button (Admins Only) */}
-                          {isAdmin && (
+                          {/* Delete Single Button (NUPRC Right-to-Purge) */}
+                          {canPurgeWells && (
                             <button
                               type="button"
                               onClick={() => setDeleteConfirmWell(well)}
                               disabled={deletingId === well.id}
-                              className="p-1.5 rounded-lg bg-wellqc-card hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 border border-wellqc-border hover:border-rose-500/40 transition-colors disabled:opacity-50"
-                              title="Delete well"
+                              className="p-1.5 rounded-lg bg-wellqc-card hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 border border-wellqc-border hover:border-rose-500/40 transition-colors disabled:opacity-50 cursor-pointer"
+                              title="Permanently purge well & LAS files (NUPRC PIA 2021)"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>

@@ -12,8 +12,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from backend.app.core.database import get_db
-from backend.app.core.dependencies import get_current_user, get_current_user_optional
+from backend.app.core.dependencies import get_current_user
 from backend.app.core.limits import MAX_BATCH_FILES, MAX_LAS_FILE_BYTES, MAX_LAS_FILE_MB
+from backend.app.core.rate_limit import RateLimitDependency
 from backend.app.core.security import normalize_role
 from backend.app.models.models import (
     ActivityLog,
@@ -121,10 +122,13 @@ def _enforce_las_file_size(content: str, file_name: str) -> None:
         )
 
 
-@router.post("/analyze")
+@router.post(
+    "/analyze",
+    dependencies=[Depends(RateLimitDependency(max_requests=30, window_seconds=60, action="las_compute"))],
+)
 def analyze_las_endpoint(
     req: AnalyzeLASRequest,
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     content = (req.content or req.lasText or "").strip()
@@ -148,10 +152,13 @@ def analyze_las_endpoint(
     }
 
 
-@router.post("/qa")
+@router.post(
+    "/qa",
+    dependencies=[Depends(RateLimitDependency(max_requests=30, window_seconds=60, action="las_compute"))],
+)
 def rerun_qa_endpoint(
     req: QARequest,
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     server_aliases = _get_user_aliases(db, current_user)
@@ -185,11 +192,17 @@ def upload_gate():
     finally:
         with _count_lock:
             _in_line -= 1
-@router.post("", dependencies=[Depends(upload_gate)])
+@router.post(
+    "",
+    dependencies=[
+        Depends(upload_gate),
+        Depends(RateLimitDependency(max_requests=30, window_seconds=60, action="las_upload")),
+    ],
+)
 def handle_las(
     req: CommitLASRequest,
     action: Optional[str] = Query(None),
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     content = (req.content or req.lasText or "").strip()
@@ -286,10 +299,13 @@ def handle_las(
     )
 
 
-@router.post("/clean")
+@router.post(
+    "/clean",
+    dependencies=[Depends(RateLimitDependency(max_requests=20, window_seconds=60, action="las_clean"))],
+)
 def clean_las(
     req: CleanRequest,
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     content = (req.content or "").strip()
@@ -464,8 +480,15 @@ def apply_fixes(
 
 # ── Heavy numerical operations unified from python_parser ──
 
-@router.post("/diagnose", response_model=List[MissingValueDiagnostic])
-def diagnose(req: DiagnoseRequest):
+@router.post(
+    "/diagnose",
+    response_model=List[MissingValueDiagnostic],
+    dependencies=[Depends(RateLimitDependency(max_requests=20, window_seconds=60, action="las_ml"))],
+)
+def diagnose(
+    req: DiagnoseRequest,
+    current_user: User = Depends(get_current_user),
+):
     return diagnose_missing_value_causes(
         depth=req.las.depth,
         curves=req.las.curves,
@@ -474,8 +497,15 @@ def diagnose(req: DiagnoseRequest):
     )
 
 
-@router.post("/impute", response_model=ImputeResponse)
-def impute(req: ImputeRequest):
+@router.post(
+    "/impute",
+    response_model=ImputeResponse,
+    dependencies=[Depends(RateLimitDependency(max_requests=20, window_seconds=60, action="las_ml"))],
+)
+def impute(
+    req: ImputeRequest,
+    current_user: User = Depends(get_current_user),
+):
     if req.targetMnemonic not in req.las.curves:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -494,8 +524,15 @@ def impute(req: ImputeRequest):
     )
 
 
-@router.post("/benchmark", response_model=ImputationBenchmarkResult)
-def benchmark(req: BenchmarkRequest):
+@router.post(
+    "/benchmark",
+    response_model=ImputationBenchmarkResult,
+    dependencies=[Depends(RateLimitDependency(max_requests=15, window_seconds=60, action="las_ml"))],
+)
+def benchmark(
+    req: BenchmarkRequest,
+    current_user: User = Depends(get_current_user),
+):
     if req.targetMnemonic not in req.las.curves:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -510,8 +547,15 @@ def benchmark(req: BenchmarkRequest):
     )
 
 
-@router.post("/drop-rows", response_model=DropRowsResponse)
-def drop_rows(req: DropRowsRequest):
+@router.post(
+    "/drop-rows",
+    response_model=DropRowsResponse,
+    dependencies=[Depends(RateLimitDependency(max_requests=20, window_seconds=60, action="las_ml"))],
+)
+def drop_rows(
+    req: DropRowsRequest,
+    current_user: User = Depends(get_current_user),
+):
     result = drop_missing_rows(
         depth=req.las.depth,
         curves=req.las.curves,

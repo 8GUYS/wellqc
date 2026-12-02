@@ -564,6 +564,7 @@ class BatchRequest(_BaseModel):
 @router.post("/batch", status_code=202)
 async def submit_batch(
     req: BatchRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -582,11 +583,18 @@ async def submit_batch(
         _enforce_las_file_size(item.content or "", fname)
 
     job_id = await job_store.create_job(total=len(files), user_id=current_user.id)
+    db_provider = request.app.dependency_overrides.get(get_db, get_db)
 
-    # Fire-and-forget background coroutine — opens its own DB session rather than
-    # sharing the request-scoped session that closes once HTTP 202 is returned.
+    # Fire-and-forget background coroutine — opens its own fresh DB session via
+    # db_provider so it never reuses the closing request session while still
+    # honoring FastAPI test overrides.
     asyncio.ensure_future(
-        _run_batch(job_id=job_id, files=files, user_id=current_user.id)
+        _run_batch(
+            job_id=job_id,
+            files=files,
+            user_id=current_user.id,
+            db_provider=db_provider,
+        )
     )
 
     return {"jobId": job_id, "total": len(files)}
@@ -596,12 +604,14 @@ async def _run_batch(
     job_id: str,
     files: List[BatchItem],
     user_id: str,
+    db_provider=None,
 ) -> None:
     """
     Background coroutine: processes each file sequentially, pushing numbered SSE
     events into the replayable job log, then marks the job finished.
     """
-    db = SessionLocal()
+    db_gen = (db_provider or get_db)()
+    db = next(db_gen)
     try:
         user = db.query(User).filter(User.id == user_id).first()
         if not user:
@@ -618,7 +628,11 @@ async def _run_batch(
         set_rls_context(db, user)
         await _run_batch_with_session(job_id=job_id, files=files, user=user, db=db)
     finally:
-        db.close()
+        try:
+            next(db_gen, None)
+        except Exception:
+            pass
+        db_gen.close()
 
 
 async def _run_batch_with_session(
@@ -777,7 +791,7 @@ async def stream_job(
         raise HTTPException(status_code=404, detail="Job not found or expired.")
     job_owner = job.owner_id or job.user_id
     if job_owner and job_owner != current_user.id and normalize_role(current_user.role) != "ADMIN":
-        raise HTTPException(status_code=403, detail="Access denied to this batch job.")
+        raise HTTPException(status_code=404, detail="Job not found or expired.")
 
     last_event_header = request.headers.get("last-event-id", "").strip()
     try:

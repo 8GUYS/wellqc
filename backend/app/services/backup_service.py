@@ -114,7 +114,7 @@ def run_database_backup(retention_days: int = 30) -> Dict[str, Any]:
     if not client or not r2_storage.is_enabled():
         raise RuntimeError("Cloudflare R2 is not configured. Cannot upload backup.")
 
-    bucket = r2_storage._BUCKET
+    bucket = r2_storage.get_bucket_name()
     db_url = settings.DATABASE_URL
 
     logger.info("Starting database backup...")

@@ -8,8 +8,8 @@ from sqlalchemy.orm import Session, selectinload, defer
 from sqlalchemy import desc, asc, or_
 from backend.app.core.database import get_db
 from backend.app.core.dependencies import get_current_user
-from backend.app.core.security import normalize_role
-from backend.app.core.tenancy import can_access_well, is_org_schema_ready, safe_user_org_id, safe_user_org_role, well_access_filter
+from backend.app.core.security import compute_nuprc_seal, normalize_role
+from backend.app.core.tenancy import can_access_well, is_org_schema_ready, safe_user_org_id, well_access_filter
 from backend.app.core.rate_limit import RateLimitDependency
 from backend.app.models.models import (
     ActivityLog,
@@ -199,6 +199,13 @@ def _to_well_list_item(well: Well) -> Dict[str, Any]:
         "ownerId": well.ownerId,
         "uploaderName": uploader_name,
         "uploaderEmail": uploader_email,
+        "signature": compute_nuprc_seal(
+            well_name=well.name,
+            quality_score=well.qualityScore,
+            api_no=well.apiNo,
+            well_id=well.id,
+            timestamp=well.updatedAt.isoformat() if well.updatedAt else None,
+        ),
         "createdAt": well.createdAt.isoformat() if well.createdAt else "",
         "updatedAt": well.updatedAt.isoformat() if well.updatedAt else "",
     }
@@ -353,8 +360,17 @@ def create_well(
         "operatorName": well.operatorName,
         "qualityGrade": well.qualityGrade,
     }
+    _user_id = current_user.id
+    _is_admin = normalize_role(current_user.role) == "ADMIN"
     _threading.Thread(
-        target=lambda: _asyncio.run(_fire_event("well.created", _webhook_payload, db)),
+        target=lambda: _asyncio.run(
+            _fire_event(
+                "well.created",
+                _webhook_payload,
+                user_id=_user_id,
+                is_admin=_is_admin,
+            )
+        ),
         daemon=True,
     ).start()
 

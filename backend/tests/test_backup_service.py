@@ -38,3 +38,24 @@ def test_prune_old_backups():
 
     pruned = prune_old_backups(mock_client, "test-bucket", retention_days=30)
     assert pruned == 0
+
+
+def test_r2_storage_get_bucket_and_presign(monkeypatch):
+    """Verify bucket lookup and presigned URL work without legacy _BUCKET attribute."""
+    from backend.app.services import r2_storage
+    from backend.app.core.config import settings
+
+    monkeypatch.setattr(settings, "R2_BUCKET_NAME", "custom-wellqc-bucket")
+    assert r2_storage.get_bucket_name() == "custom-wellqc-bucket"
+
+    mock_client = MagicMock()
+    mock_client.generate_presigned_url.return_value = "https://r2.example.com/signed"
+    monkeypatch.setattr(r2_storage, "_get_client", lambda: mock_client)
+
+    url = r2_storage.generate_presigned_download_url("las/u1/f1.las")
+    assert url == "https://r2.example.com/signed"
+    mock_client.generate_presigned_url.assert_called_once_with(
+        "get_object",
+        Params={"Bucket": "custom-wellqc-bucket", "Key": "las/u1/f1.las"},
+        ExpiresIn=3600,
+    )

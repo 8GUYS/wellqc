@@ -6,9 +6,10 @@ resource sharing (CORS), registers the global JSON exception interceptor to avoi
 plain-text 500 responses, and mounts all domain-specific API routers.
 """
 
+import hmac
 import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from backend.app.core.config import settings
@@ -451,9 +452,24 @@ app.include_router(leads.router)          # /api/leads: Public enterprise demo &
 # Prometheus Metrics Instrumentation (CE1-34)
 # Exposes /metrics in Prometheus text format.
 # Scrape URL for Grafana Cloud: https://<render-host>/metrics
-# Access is intentionally public (read-only counters/histograms, no PII).
-# To restrict to internal scraper only, add IP-allowlist middleware here.
+# Protected via Bearer token when METRICS_AUTH_TOKEN is configured.
 # ---------------------------------------------------------------------------
+def verify_metrics_token(request: Request) -> None:
+    """Enforce Bearer token auth on /metrics when METRICS_AUTH_TOKEN is set."""
+    expected = (settings.METRICS_AUTH_TOKEN or "").strip()
+    if not expected:
+        return
+
+    auth_header = request.headers.get("Authorization", "")
+    scheme, _, provided = auth_header.partition(" ")
+    if scheme.lower() != "bearer" or not hmac.compare_digest(provided.strip(), expected):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing metrics bearer token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
 if Instrumentator is not None:
     Instrumentator(
         should_group_status_codes=True,
@@ -467,7 +483,12 @@ if Instrumentator is not None:
             "/docs",
             "/openapi.json",
         ],
-    ).instrument(app).expose(app, include_in_schema=False, tags=["system"])
+    ).instrument(app).expose(
+        app,
+        include_in_schema=False,
+        tags=["system"],
+        dependencies=[Depends(verify_metrics_token)],
+    )
 
 @app.get("/health", include_in_schema=False)
 @app.get("/api/health", tags=["system"], summary="Service Health Probe")

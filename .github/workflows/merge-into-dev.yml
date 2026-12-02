@@ -1,0 +1,57 @@
+name: Merge PR into feat/python-migration
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: merge-into-dev
+  cancel-in-progress: false
+
+jobs:
+  merge-into-dev:
+    name: merge-into-dev
+    if: >
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref != 'feat/python-migration'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out feat/python-migration
+        uses: actions/checkout@v5
+        with:
+          ref: feat/python-migration
+          fetch-depth: 0
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Merge PR head into feat/python-migration
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+          PR_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch origin "$PR_SHA"
+          if git merge --no-ff -m "Merge PR #$PR_NUMBER ($PR_BRANCH) into feat/python-migration" "$PR_SHA"; then
+            git push origin feat/python-migration
+          else
+            git merge --abort
+            echo "::error::Merge conflict between $PR_BRANCH and feat/python-migration. Resolve it, then push again."
+            exit 1
+          fi
+
+      - name: Comment on PR if the merge failed
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh pr comment "$PR_NUMBER" --body "Could not merge this PR into feat/python-migration (most likely a conflict). Merge feat/python-migration into your branch, resolve the conflicts, and push again."

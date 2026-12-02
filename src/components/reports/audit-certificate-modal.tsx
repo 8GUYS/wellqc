@@ -13,7 +13,7 @@ import {
   Lock,
 } from "lucide-react";
 import { CryptographicBadge } from "./cryptographic-badge";
-import { computeWellSignature } from "@/lib/crypto-signature";
+import { resolveWellSignature, WellSignatureMeta } from "@/lib/crypto-signature";
 import { loadBorehole3DSnapshot } from "@/lib/borehole-snapshot-store";
 
 export interface AuditCertificateData {
@@ -63,6 +63,7 @@ export interface AuditCertificateData {
   timestamp?: string;
   borehole3dSnapshotUrl?: string;
   borehole3dSnapshotCaption?: string;
+  signature?: WellSignatureMeta | null;
 }
 
 // 11 Industry & NUPRC Standardized Anomaly Categories
@@ -106,15 +107,19 @@ function generatePrintableHTML(data: AuditCertificateData): string {
   const initialScore = data.qualityScore || 82;
   const initialGrade = escapeHtml(data.qualityGrade || "GOOD");
   const cleanedScore = data.cleanedScore || Math.min(100, initialScore + 14);
-  const cleanedGrade = escapeHtml(data.cleanedGrade || "EXCELLENT");
-  const petroName = escapeHtml(data.petrophysicistName || "Engr. C. Ekwebelam, FNAPE (COMEG Registered)");
-  const petroRole = escapeHtml(data.petrophysicistRole || "Lead Petrophysicist & Subsurface QA Lead");
-  const sig = computeWellSignature({
-    wellName: data.wellName,
-    qualityScore: data.qualityScore,
-    apiNo: data.apiNo,
-    timestamp: data.timestamp,
-  });
+  const cleanedGrade = data.cleanedGrade || "EXCELLENT";
+  const petroName = data.petrophysicistName || "Engr. C. Ekwebelam, FNAPE (COMEG Registered)";
+  const petroRole = data.petrophysicistRole || "Lead Petrophysicist & Subsurface QA Lead";
+  const sig = resolveWellSignature(
+    {
+      wellName: data.wellName,
+      qualityScore: data.qualityScore,
+      apiNo: data.apiNo,
+      timestamp: data.timestamp,
+    },
+    data.signature
+  );
+  const isTempSeal = !sig.isServerSigned;
 
   // Build Anomaly Rows (up to 15 for formal document)
   const anomaliesList = data.anomalies.length > 0 ? data.anomalies : [
@@ -183,8 +188,8 @@ function generatePrintableHTML(data: AuditCertificateData): string {
     : "";
   const resolvedSnapCaption = escapeHtml(
     data.borehole3dSnapshotCaption ||
-      storedSnap?.caption ||
-      `High-resolution 3D Borehole Visualization for ${data.wellName}`
+    storedSnap?.caption ||
+    `High-resolution 3D Borehole Visualization for ${data.wellName}`
   );
 
   const snapshotSectionHtml = resolvedSnapUrl
@@ -404,8 +409,8 @@ function generatePrintableHTML(data: AuditCertificateData): string {
         <span>CERTIFICATE ID: <strong>${certId}</strong></span>
         <span>DATE: <strong>${timestamp}</strong></span>
         <span>FORM: <strong>NUPRC-WQC-08-A</strong></span>
-        <span>SHA-256 SEAL: <strong style="font-family: monospace;">${sig.shortHash}</strong></span>
-        <span>STATUS: <strong style="color: #047857;">VERIFIED AUDIT ✓</strong></span>
+        <span>SHA-256 SEAL: <strong style="font-family: monospace;">${sig.shortHash}${isTempSeal ? " (Temporary)" : ""}</strong></span>
+        <span>STATUS: <strong style="color: ${isTempSeal ? "#b45309" : "#047857"};">${isTempSeal ? "LOCAL PREVIEW (Temporary)" : "VERIFIED AUDIT ✓"}</strong></span>
       </div>
 
       <!-- Section 1: Well Asset Metadata -->
@@ -785,6 +790,7 @@ export function AuditCertificateModal({
             wellName={data.wellName}
             qualityScore={data.qualityScore}
             apiNo={data.apiNo}
+            signature={data.signature}
           />
 
           {/* Section 1: Well Identification */}
@@ -910,8 +916,8 @@ export function AuditCertificateModal({
                       <td className="py-2 px-3">
                         <span
                           className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${a.severity === "CRITICAL"
-                              ? "bg-rose-500/20 text-rose-300"
-                              : "bg-amber-500/20 text-amber-300"
+                            ? "bg-rose-500/20 text-rose-300"
+                            : "bg-amber-500/20 text-amber-300"
                             }`}
                         >
                           {a.severity}

@@ -26,7 +26,7 @@ import {
 } from "@/components/reports/audit-certificate-modal";
 import { WellDetailResponse } from "@/lib/api-types";
 import { CryptographicBadge } from "@/components/reports/cryptographic-badge";
-import { computeWellSignature } from "@/lib/crypto-signature";
+import { resolveWellSignature, WellSignatureMeta } from "@/lib/crypto-signature";
 import { PaystackUpgradeModal } from "@/components/payments/paystack-upgrade-modal";
 
 interface AuditReportItem {
@@ -38,6 +38,7 @@ interface AuditReportItem {
   fixesApplied: number;
   anomaliesCount: number;
   cleanedLASAvailable: boolean;
+  signature?: WellSignatureMeta | null;
 }
 
 interface UploadWorkspaceQueueItem {
@@ -200,7 +201,19 @@ function ReportsContent() {
 
     // 2. Fetch wells from database
     fetch("/api/wells")
-      .then((res) => safeReadJson<{ wells: { id: string; name: string; qualityScore: number; qualityGrade: string; createdAt: string; anomalyCount?: number }[] }>(res))
+      .then((res) =>
+        safeReadJson<{
+          wells: {
+            id: string;
+            name: string;
+            qualityScore: number;
+            qualityGrade: string;
+            createdAt: string;
+            anomalyCount?: number;
+            signature?: WellSignatureMeta | null;
+          }[];
+        }>(res)
+      )
       .then((res) => {
         if (res.ok && res.data && Array.isArray(res.data.wells)) {
           const dbReports: AuditReportItem[] = res.data.wells.map((w) => ({
@@ -212,11 +225,22 @@ function ReportsContent() {
             fixesApplied: 0,
             anomaliesCount: w.anomalyCount || 0,
             cleanedLASAvailable: true,
+            signature: w.signature ?? null,
           }));
+          const dbByName = new Map(dbReports.map((d) => [d.wellName.toLowerCase(), d]));
           setReports((prev) => {
-            const localNames = new Set(prev.map((p) => p.wellName.toLowerCase()));
+            const upgradedPrev = prev.map((p) => {
+              const match = dbByName.get(p.wellName.toLowerCase());
+              return match?.signature ? { ...p, signature: match.signature } : p;
+            });
+            const localNames = new Set(upgradedPrev.map((p) => p.wellName.toLowerCase()));
             const nonDuplicateDb = dbReports.filter((d) => !localNames.has(d.wellName.toLowerCase()));
-            return [...prev, ...nonDuplicateDb];
+            return [...upgradedPrev, ...nonDuplicateDb];
+          });
+          setActiveAuditData((prev) => {
+            if (!prev) return prev;
+            const match = dbByName.get(prev.wellName.toLowerCase());
+            return match?.signature ? { ...prev, signature: match.signature } : prev;
           });
 
           // If no active local session, initialize active audit data with the first DB well
@@ -279,6 +303,7 @@ function ReportsContent() {
                 cleanedScore: Math.min(100, (qa?.overallScore ?? targetScore) + 12),
                 cleanedGrade: "EXCELLENT",
                 timestamp: targetReport?.timestamp || new Date().toISOString(),
+                signature: targetReport?.signature ?? null,
               };
               return cert;
             }
@@ -322,6 +347,7 @@ function ReportsContent() {
                   cleanedScore: Math.min(100, (qa?.overallScore ?? targetScore) + 12),
                   cleanedGrade: "EXCELLENT",
                   timestamp: targetReport?.timestamp || new Date().toISOString(),
+                  signature: targetReport?.signature ?? null,
                 };
                 return cert;
               }
@@ -364,6 +390,7 @@ function ReportsContent() {
               totalPoints: d.curvesData?.depth?.length || 4001,
               totalCurves: d.curveSummaries?.length || Object.keys(d.curvesData?.curves || {}).length || 6,
               curveSummaries: d.curveSummaries,
+              signature: d.well.signature ?? targetReport?.signature ?? null,
               actionsApplied: {
                 despiking: true,
                 boundaryClamping: true,
@@ -575,12 +602,15 @@ function ReportsContent() {
 
       for (const r of targetReports) {
         const auditData = await loadWellAuditData(r.id);
-        const signature = computeWellSignature({
-          wellName: r.wellName,
-          qualityScore: r.qualityScore,
-          apiNo: auditData?.apiNo,
-          timestamp: r.timestamp,
-        });
+        const signature = resolveWellSignature(
+          {
+            wellName: r.wellName,
+            qualityScore: r.qualityScore,
+            apiNo: auditData?.apiNo,
+            timestamp: r.timestamp,
+          },
+          auditData?.signature ?? r.signature
+        );
 
         const safeFolder = r.wellName.replace(/[^a-zA-Z0-9_-]/g, "_");
         const wellFolder = zip.folder(safeFolder);
@@ -628,6 +658,7 @@ function ReportsContent() {
               standard: signature.standard,
               algorithm: signature.algorithm,
               issuingAuthority: signature.issuingAuthority,
+              isServerSigned: Boolean(signature.isServerSigned),
             },
             verifiedAt: r.timestamp,
           };
@@ -705,6 +736,12 @@ function ReportsContent() {
           wellName={effectiveSelectedReport?.wellName || activeWellName}
           qualityScore={effectiveSelectedReport?.qualityScore ?? activeAuditData?.qualityScore ?? 85}
           apiNo={activeAuditData?.wellName === (effectiveSelectedReport?.wellName || activeWellName) ? activeAuditData?.apiNo : undefined}
+          signature={
+            effectiveSelectedReport?.signature ??
+            (activeAuditData?.wellName === (effectiveSelectedReport?.wellName || activeWellName)
+              ? activeAuditData?.signature
+              : undefined)
+          }
         />
 
         {/* Dual Document Export Cards */}
@@ -1011,6 +1048,7 @@ function ReportsContent() {
                         <CryptographicBadge
                           wellName={r.wellName}
                           qualityScore={r.qualityScore}
+                          signature={r.signature}
                           compact
                         />
                       </td>

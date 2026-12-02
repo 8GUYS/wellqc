@@ -120,6 +120,7 @@ export interface WellSignatureMeta {
   standard: string;
   algorithm: string;
   issuingAuthority: string;
+  isServerSigned?: boolean;
 }
 
 export function computeWellSignature(well: {
@@ -130,12 +131,13 @@ export function computeWellSignature(well: {
 }): WellSignatureMeta {
   const normName = (well.wellName || "WELL").trim().toUpperCase();
   const normApi = (well.apiNo || "NUPRC-UWI-NG-2026-0042").trim().toUpperCase();
-  const score = Math.round(well.qualityScore || 80);
+  const score = Math.round(well.qualityScore ?? 80);
   const rawPayload = `WELL:${normName}|API:${normApi}|SCORE:${score}|AUTHORITY:NUPRC-PIA-2021`;
 
   const hash = sha256(rawPayload) || "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
   const shortHash = `${hash.slice(0, 8)}...${hash.slice(-8)}`;
-  const sealId = `WQC-NUPRC-${normName.replace(/[^A-Z0-9]/g, "").slice(0, 6)}-${hash.slice(0, 6).toUpperCase()}`;
+  const alnum = normName.replace(/[^A-Z0-9]/g, "").slice(0, 6) || "WELL";
+  const sealId = `WQC-NUPRC-${alnum}-${hash.slice(0, 6).toUpperCase()} (Temporary)`;
 
   return {
     hash,
@@ -143,7 +145,26 @@ export function computeWellSignature(well: {
     sealId,
     timestamp: well.timestamp || new Date().toISOString(),
     standard: "Petroleum Industry Act (PIA) 2021 §64 Subsurface Depository Rules",
-    algorithm: "HMAC / SHA-256 Cryptographic Hash Standard",
+    algorithm: "SHA-256 Local Fingerprint (Temporary)",
     issuingAuthority: "WellQC Subsurface Quality Assurance Authority & NUPRC NDR",
+    isServerSigned: false,
   };
+}
+
+export function resolveWellSignature(
+  well: {
+    wellName: string;
+    qualityScore: number;
+    apiNo?: string;
+    timestamp?: string;
+  },
+  serverSignature?: WellSignatureMeta | null
+): WellSignatureMeta {
+  if (serverSignature && serverSignature.hash) {
+    return {
+      ...serverSignature,
+      isServerSigned: serverSignature.isServerSigned ?? true,
+    };
+  }
+  return computeWellSignature(well);
 }

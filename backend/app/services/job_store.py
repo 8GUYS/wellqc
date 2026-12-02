@@ -28,14 +28,16 @@ MAX_EVENTS_PER_JOB         = 512   # bounded memory per job
 
 @dataclass
 class Job:
-    job_id:      str
-    total:       int
-    owner_id:    Optional[str] = None
-    created_at:  float = field(default_factory=time.monotonic)
-    finished:    bool = False
-    finished_at: Optional[float] = None
-    events:      List[Tuple[int, Dict[str, Any]]] = field(default_factory=list)
-    condition:   asyncio.Condition = field(init=False)
+    job_id:       str
+    total:        int
+    owner_id:     Optional[str] = None
+    user_id:      Optional[str] = None
+    created_at:   float = field(default_factory=time.monotonic)
+    finished:     bool = False
+    finished_at:  Optional[float] = None
+    completed_at: Optional[float] = None
+    events:       List[Tuple[int, Dict[str, Any]]] = field(default_factory=list)
+    condition:    asyncio.Condition = field(init=False)
 
     def __post_init__(self) -> None:
         self.condition = asyncio.Condition()
@@ -53,12 +55,22 @@ _jobs: Dict[str, Job] = {}
 _lock: asyncio.Lock = asyncio.Lock()
 
 
-async def create_job(total: int, owner_id: Optional[str] = None) -> str:
-    """Create a new job for `total` files owned by `owner_id`. Returns the job_id."""
+async def create_job(
+    total: int,
+    owner_id: Optional[str] = None,
+    user_id: Optional[str] = None,
+) -> str:
+    """Create a new job for `total` files owned by `owner_id`/`user_id`. Returns the job_id."""
     _evict_expired()
+    effective_owner = owner_id if owner_id is not None else user_id
     job_id = str(uuid.uuid4())
     async with _lock:
-        _jobs[job_id] = Job(job_id=job_id, total=total, owner_id=owner_id)
+        _jobs[job_id] = Job(
+            job_id=job_id,
+            total=total,
+            owner_id=effective_owner,
+            user_id=effective_owner,
+        )
     return job_id
 
 
@@ -93,8 +105,10 @@ async def close_job(job_id: str) -> None:
     if job is None:
         return
     async with job.condition:
+        now = time.monotonic()
         job.finished = True
-        job.finished_at = time.monotonic()
+        job.finished_at = now
+        job.completed_at = now
         job.condition.notify_all()
 
 

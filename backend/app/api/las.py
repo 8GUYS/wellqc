@@ -11,8 +11,8 @@ from typing import Any, AsyncGenerator, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
-from backend.app.core.database import get_db
-from backend.app.core.dependencies import get_current_user
+from backend.app.core.database import SessionLocal, get_db, set_rls_context
+from backend.app.core.dependencies import get_current_user, get_current_user_optional
 from backend.app.core.limits import MAX_BATCH_FILES, MAX_LAS_FILE_BYTES, MAX_LAS_FILE_MB
 from backend.app.core.rate_limit import RateLimitDependency
 from backend.app.core.security import normalize_role
@@ -608,6 +608,7 @@ class BatchRequest(_BaseModel):
 @router.post("/batch", status_code=202)
 async def submit_batch(
     req: BatchRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -625,11 +626,19 @@ async def submit_batch(
         fname = (item.fileName or "").strip() or "uploaded-well-log.las"
         _enforce_las_file_size(item.content or "", fname)
 
-    job_id = await job_store.create_job(total=len(files), owner_id=current_user.id)
+    job_id = await job_store.create_job(total=len(files), user_id=current_user.id)
+    db_provider = request.app.dependency_overrides.get(get_db, get_db)
 
-    # Fire-and-forget background coroutine — does NOT block the HTTP response
+    # Fire-and-forget background coroutine — opens its own fresh DB session via
+    # db_provider so it never reuses the closing request session while still
+    # honoring FastAPI test overrides.
     asyncio.ensure_future(
-        _run_batch(job_id=job_id, files=files, user=current_user, db=db)
+        _run_batch(
+            job_id=job_id,
+            files=files,
+            user_id=current_user.id,
+            db_provider=db_provider,
+        )
     )
 
     return {"jobId": job_id, "total": len(files)}
@@ -638,13 +647,44 @@ async def submit_batch(
 async def _run_batch(
     job_id: str,
     files: List[BatchItem],
-    user: User,
-    db: Session,
+    user_id: str,
+    db_provider=None,
 ) -> None:
     """
     Background coroutine: processes each file sequentially, pushing numbered SSE
     events into the replayable job log, then marks the job finished.
     """
+    db_gen = (db_provider or get_db)()
+    db = next(db_gen)
+    try:
+        user = db.query(User).filter(User.id == user_id).first()
+        if not user:
+            await job_store.push_event(job_id, {
+                "type": "file_error",
+                "index": 1,
+                "total": len(files),
+                "fileName": "",
+                "error": "Authenticated user not found.",
+                "limitHit": False,
+            })
+            await job_store.close_job(job_id)
+            return
+        set_rls_context(db, user)
+        await _run_batch_with_session(job_id=job_id, files=files, user=user, db=db)
+    finally:
+        try:
+            next(db_gen, None)
+        except Exception:
+            pass
+        db_gen.close()
+
+
+async def _run_batch_with_session(
+    job_id: str,
+    files: List[BatchItem],
+    user: User,
+    db: Session,
+) -> None:
     total = len(files)
     server_aliases = _get_user_aliases(db, user)
 
@@ -716,7 +756,7 @@ async def _run_batch(
             "qualityGrade": result.get("qualityGrade"),
         })
 
-        # CE2-34: fire las.committed outbound webhook (non-blocking)
+        # CE2-34: fire las.committed outbound webhook (non-blocking, self-contained session)
         asyncio.ensure_future(_fire_event(
             "las.committed",
             {
@@ -727,7 +767,8 @@ async def _run_batch(
                 "overallScore": result.get("overallScore"),
                 "qualityGrade": result.get("qualityGrade"),
             },
-            db,
+            user_id=user.id,
+            is_admin=normalize_role(user.role) == "ADMIN",
         ))
 
     # ── 5. All files processed — mark stream finished (retain for replay) ─
@@ -737,11 +778,12 @@ async def _run_batch(
     })
     await job_store.close_job(job_id)
 
-    # CE2-34: fire las.batch_complete outbound webhook (non-blocking)
+    # CE2-34: fire las.batch_complete outbound webhook (non-blocking, self-contained session)
     asyncio.ensure_future(_fire_event(
         "las.batch_complete",
         {"jobId": job_id, "total": total},
-        db,
+        user_id=user.id,
+        is_admin=normalize_role(user.role) == "ADMIN",
     ))
 
 
@@ -788,8 +830,11 @@ async def stream_job(
     Server-Sent Events stream for a batch ingestion job with full replay & Last-Event-ID support.
     Enforces job ownership (returns 404 to any user other than the creator).
     """
-    job = job_store.get_job(job_id, owner_id=current_user.id)
+    job = job_store.get_job(job_id)
     if job is None:
+        raise HTTPException(status_code=404, detail="Job not found or expired.")
+    job_owner = job.owner_id or job.user_id
+    if job_owner and job_owner != current_user.id and normalize_role(current_user.role) != "ADMIN":
         raise HTTPException(status_code=404, detail="Job not found or expired.")
 
     last_event_header = request.headers.get("last-event-id", "").strip()

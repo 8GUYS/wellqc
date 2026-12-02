@@ -62,6 +62,22 @@ const nextConfig: NextConfig = {
             key: 'Permissions-Policy',
             value: 'camera=(), microphone=(), geolocation=()',
           },
+          {
+            key: 'Content-Security-Policy',
+            value: [
+              "default-src 'self'",
+              "script-src 'self' 'unsafe-inline' https://browser.sentry-cdn.com https://js.paystack.co",
+              "style-src 'self' 'unsafe-inline'",
+              "img-src 'self' data: blob: https:",
+              "font-src 'self' data:",
+              "media-src 'self' blob:",
+              "connect-src 'self' https://*.ingest.sentry.io https://*.ingest.us.sentry.io https://api.paystack.co",
+              "frame-src 'self' https://checkout.paystack.com",
+              "frame-ancestors 'none'",
+              "base-uri 'self'",
+              "form-action 'self' https://checkout.paystack.com",
+            ].join('; '),
+          },
         ],
       },
     ];

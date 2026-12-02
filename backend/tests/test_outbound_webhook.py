@@ -176,3 +176,16 @@ async def test_fire_event_wildcard_subscriber_gets_all_events():
     ) as mock_dispatch:
         await fire_event("las.batch_complete", {"jobId": "j1", "total": 3}, db)
         assert mock_dispatch.call_count == 1
+@pytest.mark.asyncio
+async def test_dispatch_blocks_ssrf_url_without_retrying():
+    with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post:
+        with patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
+            await _dispatch_to_subscriber(
+                "wh-ssrf",
+                "http://127.0.0.1:8080/internal",
+                "secret",
+                "well.created",
+                {},
+            )
+            mock_post.assert_not_called()
+            mock_sleep.assert_not_called()

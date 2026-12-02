@@ -1,12 +1,71 @@
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 from backend.app.main import app
+from backend.app.core.database import Base, get_db
+from backend.app.core.config import settings
+from backend.app.core.security import create_session_token, hash_password
+from backend.app.models.models import User
 from backend.app.services.parser import parse_las_content, LASParseError
 from backend.app.services.quality_engine import analyze_well_log_quality
 from backend.app.services.cleaner import clean_las_log_data, CleaningOptions
 from backend.app.services.standardiser import CustomAliasEntry, standardise_mnemonic
 
 client = TestClient(app)
+
+_ANALYST_ENGINE = create_engine(
+    "sqlite:///:memory:",
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+)
+_AnalystSession = sessionmaker(autocommit=False, autoflush=False, bind=_ANALYST_ENGINE)
+
+
+def _override_analyst_db():
+    db = _AnalystSession()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+@pytest.fixture(autouse=True)
+def setup_analyst_auth():
+    prev = app.dependency_overrides.get(get_db)
+    app.dependency_overrides[get_db] = _override_analyst_db
+    Base.metadata.create_all(bind=_ANALYST_ENGINE)
+    db = _AnalystSession()
+    try:
+        user = User(
+            id="analyst-test-user",
+            name="Analyst Tester",
+            email="analyst@wellqc.test",
+            passwordHash=hash_password("Pass1234!"),
+            role="USER",
+            tier="PRO",
+            isEmailVerified=True,
+        )
+        db.add(user)
+        db.commit()
+        token = create_session_token({
+            "id": user.id,
+            "name": user.name,
+            "email": user.email,
+            "role": user.role,
+            "tier": user.tier,
+        })
+        client.cookies.set(settings.SESSION_COOKIE_NAME, token)
+    finally:
+        db.close()
+    yield
+    client.cookies.clear()
+    Base.metadata.drop_all(bind=_ANALYST_ENGINE)
+    if prev is not None:
+        app.dependency_overrides[get_db] = prev
+    else:
+        app.dependency_overrides.pop(get_db, None)
 
 SAMPLE_NORMAL_LAS = """~VERSION INFORMATION
 VERS. 2.0 : CWLS LOG ASCII STANDARD - VERSION 2.0

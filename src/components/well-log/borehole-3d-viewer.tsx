@@ -23,12 +23,8 @@ import {
   ChevronDown,
   Maximize2,
   Camera,
-  Ruler,
-  FileCheck2,
-  X,
 } from "lucide-react";
 import { STANDARD_CURVES, standardiseMnemonic } from "@/lib/las/standardiser";
-import { saveBorehole3DSnapshot } from "@/lib/borehole-snapshot-store";
 import { isValidSample } from "./petrophysical-fills";
 import {
   COLOR_PALETTES,
@@ -38,7 +34,6 @@ import {
   FormationTop3D,
   buildBoreholeRingSamples,
   classifyFormationAtDepth,
-  computeDepthRangeMeasurement,
   computeMinimumCurvaturePath,
   detectAutoFormationTops,
   detectNetPayIntervals,
@@ -346,30 +341,6 @@ export function Borehole3DViewer({
   const [slicePercent, setSlicePercent] = useState<number>(35);
   const [manualDepthInput, setManualDepthInput] = useState<string>("");
   const [webglError, setWebglError] = useState<string | null>(null);
-
-  // 3D Depth-Range Measurement Tool state (MD/TVD thickness, avg logs, washout cement excess)
-  const [measureMode, setMeasureMode] = useState<boolean>(false);
-  const [measureDepthA, setMeasureDepthA] = useState<number | null>(null);
-  const [measureDepthB, setMeasureDepthB] = useState<number | null>(null);
-  const measureModeRef = useRef<boolean>(false);
-  const measureDepthARef = useRef<number | null>(null);
-  const measureGroupRef = useRef<{
-    group: THREE.Group;
-    ringA: THREE.Mesh;
-    ringB: THREE.Mesh;
-    sleeve: THREE.Mesh;
-  } | null>(null);
-
-  // Executive 2x Snapshot & NUPRC PDF Embed state
-  const [pdfAttachedFlash, setPdfAttachedFlash] = useState<boolean>(false);
-
-  useEffect(() => {
-    measureModeRef.current = measureMode;
-  }, [measureMode]);
-
-  useEffect(() => {
-    measureDepthARef.current = measureDepthA;
-  }, [measureDepthA]);
 
   const fullMinDepth = depthArr[0] ?? startDepth ?? 0;
   const fullMaxDepth = depthArr[depthArr.length - 1] ?? stopDepth ?? 1000;
@@ -1300,39 +1271,6 @@ export function Borehole3DViewer({
     slicerGroupRef.current = slicerGroup;
     disposables.push(slicerRingGeo, slicerRingMat, discGeo, discMat);
 
-    // --- 6B. 3D Depth-Range Measurement Anchors & Interval Cylinder ---
-    const mGroup = new THREE.Group();
-    const mRingGeo = new THREE.TorusGeometry(BASE_RADIUS * radiusScale * 2.15, 0.065, 14, 48);
-    const mRingAMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
-    const mRingBMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
-    const mRingA = new THREE.Mesh(mRingGeo, mRingAMat);
-    mRingA.rotation.x = Math.PI / 2;
-    mRingA.visible = false;
-    const mRingB = new THREE.Mesh(mRingGeo, mRingBMat);
-    mRingB.rotation.x = Math.PI / 2;
-    mRingB.visible = false;
-    const mSleeveGeo = new THREE.CylinderGeometry(
-      BASE_RADIUS * radiusScale * 2.05,
-      BASE_RADIUS * radiusScale * 2.05,
-      1,
-      36,
-      1,
-      true
-    );
-    const mSleeveMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.16,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const mSleeve = new THREE.Mesh(mSleeveGeo, mSleeveMat);
-    mSleeve.visible = false;
-    mGroup.add(mRingA, mRingB, mSleeve);
-    scene.add(mGroup);
-    measureGroupRef.current = { group: mGroup, ringA: mRingA, ringB: mRingB, sleeve: mSleeve };
-    disposables.push(mRingGeo, mRingAMat, mRingBMat, mSleeveGeo, mSleeveMat);
-
     // --- 7. Direct 3D Hover & Click Raycasting (Anomaly Rings + Borehole + Log Ribbons) ---
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
@@ -1525,18 +1463,6 @@ export function Borehole3DViewer({
         setSlicePercent(pct);
         setAutoRotate(false);
         const resolvedDepth = winMinDepth + (pct / 100) * winSpan;
-
-        // If 3D Depth-Range Measurement Tool is active, place Point A or Point B
-        if (measureModeRef.current) {
-          if (measureDepthARef.current === null) {
-            setMeasureDepthA(resolvedDepth);
-            setMeasureDepthB(null);
-          } else {
-            setMeasureDepthB(resolvedDepth);
-          }
-          onDepthSelectRef.current?.(resolvedDepth);
-          return;
-        }
 
         // Smoothly center & zoom focus onto the clicked borehole depth horizon
         const newTarget = new THREE.Vector3(ring.centerX, hitY, ring.centerZ);
@@ -1763,73 +1689,6 @@ export function Borehole3DViewer({
     setCameraDepthPct(50);
   };
 
-  // Compute live 3D Depth-Range Measurement metrics (MD/TVD, Avg GR/RT/RHOB, Washout Cement Excess)
-  const depthMeasurement = useMemo(() => {
-    if (measureDepthA === null || measureDepthB === null) return null;
-    return computeDepthRangeMeasurement({
-      depthA: measureDepthA,
-      depthB: measureDepthB,
-      depthArr,
-      trajectory: trajectory || [],
-      grSeries: grCurveKey ? curvesData.curves[grCurveKey] : undefined,
-      rtSeries: rtCurveKey ? curvesData.curves[rtCurveKey] : undefined,
-      rhobSeries: rhobCurveKey ? curvesData.curves[rhobCurveKey] : undefined,
-      caliSeries: caliCurveKey ? curvesData.curves[caliCurveKey] : undefined,
-      bitSizeSeries: bsCurveKey ? curvesData.curves[bsCurveKey] : undefined,
-      defaultBitSizeIn: nominalBitSize,
-      depthUnit,
-    });
-  }, [
-    measureDepthA,
-    measureDepthB,
-    depthArr,
-    trajectory,
-    grCurveKey,
-    rtCurveKey,
-    rhobCurveKey,
-    caliCurveKey,
-    bsCurveKey,
-    curvesData.curves,
-    nominalBitSize,
-    depthUnit,
-  ]);
-
-  // Sync 3D Measurement Anchor Rings & Interval Sleeve without rebuilding scene
-  useEffect(() => {
-    const mg = measureGroupRef.current;
-    if (!mg || ringSamples.length < 2) return;
-    const span = Math.max(1e-6, winMaxDepth - winMinDepth);
-
-    const depthToPos = (d: number) => {
-      const pct = Math.max(0, Math.min(1, (d - winMinDepth) / span));
-      const idx = Math.min(ringSamples.length - 1, Math.max(0, Math.round(pct * (ringSamples.length - 1))));
-      const r = ringSamples[idx];
-      return { x: r.centerX, y: CYLINDER_HEIGHT / 2 - pct * CYLINDER_HEIGHT, z: r.centerZ };
-    };
-
-    if (measureDepthA !== null) {
-      const pA = depthToPos(measureDepthA);
-      mg.ringA.position.set(pA.x, pA.y, pA.z);
-      mg.ringA.visible = true;
-    } else {
-      mg.ringA.visible = false;
-    }
-
-    if (measureDepthA !== null && measureDepthB !== null) {
-      const pA = depthToPos(measureDepthA);
-      const pB = depthToPos(measureDepthB);
-      mg.ringB.position.set(pB.x, pB.y, pB.z);
-      mg.ringB.visible = true;
-      const height = Math.max(0.08, Math.abs(pA.y - pB.y));
-      mg.sleeve.scale.set(1, height, 1);
-      mg.sleeve.position.set((pA.x + pB.x) / 2, (pA.y + pB.y) / 2, (pA.z + pB.z) / 2);
-      mg.sleeve.visible = true;
-    } else {
-      mg.ringB.visible = false;
-      mg.sleeve.visible = false;
-    }
-  }, [measureDepthA, measureDepthB, ringSamples, winMinDepth, winMaxDepth]);
-
   /**
    * Renders a 2x-resolution PNG snapshot of the current 3D borehole angle with:
    * - WellQC+ telemetry header stamp
@@ -1976,27 +1835,6 @@ export function Borehole3DViewer({
     link.click();
   };
 
-  /** Attaches the current 2x 3D snapshot directly to Form WQC-08-A NUPRC PDF certificates */
-  const handleAttachSnapshotToPdf = () => {
-    const dataUrl = renderHighResSnapshotDataUrl(false);
-    if (!dataUrl) return;
-    const caption = `3D Borehole (${resolvedCurveKey} · ${activePalette}) | Window ${winMinDepth.toFixed(0)}–${winMaxDepth.toFixed(0)} ${depthUnit}${
-      depthMeasurement
-        ? ` | Measured ΔMD ${depthMeasurement.mdThickness.toFixed(1)} ${depthUnit} (Cement Excess: ${depthMeasurement.excessVolumeBbl.toFixed(1)} bbl)`
-        : ""
-    }`;
-    const ok = saveBorehole3DSnapshot({
-      wellName,
-      dataUrl,
-      caption,
-      capturedAt: new Date().toISOString(),
-    });
-    if (ok) {
-      setPdfAttachedFlash(true);
-      setTimeout(() => setPdfAttachedFlash(false), 3200);
-    }
-  };
-
   if (curveKeys.length === 0 || depthArr.length < 2) {
     return (
       <div className="p-10 text-center bg-wellqc-card border border-wellqc-border rounded-2xl font-mono text-xs text-slate-400">
@@ -2060,48 +1898,12 @@ export function Borehole3DViewer({
           </button>
           <button
             type="button"
-            onClick={() => {
-              setMeasureMode((prev) => {
-                if (prev) {
-                  setMeasureDepthA(null);
-                  setMeasureDepthB(null);
-                }
-                return !prev;
-              });
-            }}
-            className={`px-2 py-1 rounded-lg border transition-colors flex items-center gap-1 cursor-pointer ${
-              measureMode
-                ? "bg-amber-500/20 border-amber-500/50 text-amber-300 font-bold"
-                : "bg-wellqc-card border-wellqc-border text-slate-300 hover:text-white hover:border-amber-500/50"
-            }`}
-            title="Click two depths on the 3D borehole to measure MD/TVD thickness, average logs, and washout cement excess"
-          >
-            <Ruler className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{measureMode ? "Measuring" : "Measure"}</span>
-          </button>
-          <button
-            type="button"
             onClick={handleExportSnapshot}
             className="px-2 py-1 rounded-lg bg-wellqc-card border border-wellqc-border text-cyan-300 hover:text-white hover:border-cyan-500/50 transition-colors flex items-center gap-1 cursor-pointer"
             title="Download 2x high-resolution 3D PNG snapshot with depth scale & colorbar legend"
           >
             <Camera className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">2× PNG</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleAttachSnapshotToPdf}
-            className={`px-2 py-1 rounded-lg border transition-colors flex items-center gap-1 cursor-pointer ${
-              pdfAttachedFlash
-                ? "bg-emerald-500/20 border-emerald-500/50 text-emerald-300 font-bold"
-                : "bg-wellqc-card border-wellqc-border text-emerald-300 hover:text-white hover:border-emerald-500/50"
-            }`}
-            title="Attach this 2x 3D angle directly to Form WQC-08-A NUPRC PDF compliance certificates"
-          >
-            <FileCheck2 className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">
-              {pdfAttachedFlash ? "Attached to PDF ✓" : "Attach PDF"}
-            </span>
+            <span className="hidden sm:inline">Snapshot</span>
           </button>
           <button
             type="button"
@@ -2160,74 +1962,6 @@ export function Borehole3DViewer({
                 {winMinDepth.toFixed(0)}–{winMaxDepth.toFixed(0)} {depthUnit}
               </span>
             </div>
-
-          {/* Floating 3D Depth-Range Measurement Tool Card */}
-          {measureMode && (
-            <div className="pointer-events-auto mt-2 p-2.5 rounded-xl bg-slate-950/95 border border-amber-500/45 shadow-xl space-y-1.5 min-w-[225px] max-w-[260px]">
-              <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-1">
-                <span className="text-[10px] font-bold text-amber-300 uppercase flex items-center gap-1">
-                  <Ruler className="w-3 h-3" />
-                  3D Depth Measurement
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMeasureDepthA(null);
-                    setMeasureDepthB(null);
-                  }}
-                  className="text-slate-400 hover:text-white cursor-pointer"
-                  title="Clear measurement points"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-              {measureDepthA === null ? (
-                <div className="text-[10px] text-slate-300">
-                  Click <strong className="text-cyan-300">Depth 1</strong> on the 3D borehole…
-                </div>
-              ) : measureDepthB === null ? (
-                <div className="text-[10px] text-slate-300">
-                  Anchor 1: <strong className="text-cyan-300">{measureDepthA.toFixed(1)} {depthUnit}</strong>. Click{" "}
-                  <strong className="text-amber-300">Depth 2</strong>…
-                </div>
-              ) : depthMeasurement ? (
-                <div className="space-y-1 text-[10px] font-mono">
-                  <div className="flex justify-between text-slate-300">
-                    <span>Interval:</span>
-                    <strong className="text-white">
-                      {depthMeasurement.mdTop.toFixed(1)}–{depthMeasurement.mdBottom.toFixed(1)} {depthUnit}
-                    </strong>
-                  </div>
-                  <div className="flex justify-between text-slate-300">
-                    <span>MD / TVD Δ:</span>
-                    <strong className="text-cyan-300">
-                      {depthMeasurement.mdThickness.toFixed(1)} / {depthMeasurement.tvdThickness.toFixed(1)} {depthUnit}
-                    </strong>
-                  </div>
-                  <div className="flex justify-between text-slate-300">
-                    <span>Avg GR / RT / RHOB:</span>
-                    <strong className="text-emerald-300">
-                      {depthMeasurement.avgGR !== null ? depthMeasurement.avgGR.toFixed(1) : "—"} /{" "}
-                      {depthMeasurement.avgRT !== null ? depthMeasurement.avgRT.toFixed(1) : "—"} /{" "}
-                      {depthMeasurement.avgRHOB !== null ? depthMeasurement.avgRHOB.toFixed(2) : "—"}
-                    </strong>
-                  </div>
-                  <div className="pt-1 border-t border-slate-800 flex justify-between text-amber-300">
-                    <span>Cement Excess:</span>
-                    <strong>
-                      {depthMeasurement.excessVolumeBbl.toFixed(2)} bbl ({depthMeasurement.excessVolumeFt3.toFixed(1)} ft³)
-                    </strong>
-                  </div>
-                  <div className="flex justify-between text-slate-400 text-[9px]">
-                    <span>Over Gauge / Max Washout:</span>
-                    <span>
-                      +{depthMeasurement.excessPct.toFixed(1)}% · +{depthMeasurement.maxWashoutIn.toFixed(2)}&quot;
-                    </span>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          )}
             {showLogRibbons && (grCurveKey || rtCurveKey) && (
               <div className="hidden sm:flex text-slate-400 items-center gap-2">
                 {grCurveKey && <span className="text-yellow-300">← West Fin: {grCurveKey}</span>}

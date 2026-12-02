@@ -61,7 +61,11 @@ def get_or_create_organization(
     clean_name = (name or "").strip()[:150]
     slug = slugify_org_name(clean_name)
 
-    org = db.query(Organization).filter(Organization.slug == slug).first()
+    org = (
+        db.query(Organization)
+        .filter(or_(Organization.slug == slug, Organization.name == clean_name))
+        .first()
+    )
     if org:
         if max_seats and (org.maxSeats or 1) < max_seats:
             org.maxSeats = max_seats

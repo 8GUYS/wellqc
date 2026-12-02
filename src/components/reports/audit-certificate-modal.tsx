@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { CryptographicBadge } from "./cryptographic-badge";
 import { computeWellSignature } from "@/lib/crypto-signature";
+import { loadBorehole3DSnapshot } from "@/lib/borehole-snapshot-store";
 
 export interface AuditCertificateData {
   wellName: string;
@@ -60,6 +61,8 @@ export interface AuditCertificateData {
   petrophysicistName?: string;
   petrophysicistRole?: string;
   timestamp?: string;
+  borehole3dSnapshotUrl?: string;
+  borehole3dSnapshotCaption?: string;
 }
 
 // 11 Industry & NUPRC Standardized Anomaly Categories
@@ -157,6 +160,28 @@ function generatePrintableHTML(data: AuditCertificateData): string {
       </tr>
     `)
     .join("");
+
+  const storedSnap =
+    !data.borehole3dSnapshotUrl && typeof window !== "undefined"
+      ? loadBorehole3DSnapshot(data.wellName)
+      : null;
+  const resolvedSnapUrl = data.borehole3dSnapshotUrl || storedSnap?.dataUrl || "";
+  const resolvedSnapCaption =
+    data.borehole3dSnapshotCaption ||
+    storedSnap?.caption ||
+    `High-resolution 3D Borehole Visualization for ${data.wellName}`;
+
+  const snapshotSectionHtml = resolvedSnapUrl
+    ? `
+      <div class="section-title">4B. 3D BOREHOLE VISUALIZATION &amp; SUBSURFACE EVIDENCE</div>
+      <div style="border: 1px solid #cbd5e1; background: #0f172a; padding: 8px; border-radius: 4px; text-align: center; margin-bottom: 12px; page-break-inside: avoid;">
+        <img src="${resolvedSnapUrl}" alt="3D Borehole Snapshot" style="max-width: 100%; max-height: 290px; object-fit: contain; display: block; margin: 0 auto; border-radius: 2px;" />
+        <div style="margin-top: 6px; font-family: monospace; font-size: 9.5px; color: #cbd5e1;">
+          ${resolvedSnapCaption}
+        </div>
+      </div>
+    `
+    : "";
 
   return `
 <!DOCTYPE html>
@@ -468,6 +493,8 @@ function generatePrintableHTML(data: AuditCertificateData): string {
         </table>
       </div>
 
+      ${snapshotSectionHtml}
+
       <!-- Section 5: Official Sign-Off Signatures -->
       <div class="signoff-section">
         <div class="section-title" style="margin-top: 0;">5. DIGITAL VERIFICATION CERTIFICATE & AUTHORIZED SIGN-OFFS</div>
@@ -544,8 +571,14 @@ export function AuditCertificateModal({
 }) {
   const [copied, setCopied] = useState(false);
   const [certSuffix] = useState(() => Math.random().toString(16).slice(2, 6).toUpperCase());
+  const [include3DSnapshot, setInclude3DSnapshot] = useState(true);
 
   if (!isOpen || !data) return null;
+
+  const storedSnapshot = loadBorehole3DSnapshot(data.wellName);
+  const activeSnapshotUrl = data.borehole3dSnapshotUrl || storedSnapshot?.dataUrl || "";
+  const activeSnapshotCaption =
+    data.borehole3dSnapshotCaption || storedSnapshot?.caption || "";
 
   const certId = data.auditCertificateId || `WQC-NUPRC-CERT-${data.wellName.replace(/[^A-Z0-9]/gi, "").slice(0, 4)}-${certSuffix}`;
 
@@ -554,7 +587,12 @@ export function AuditCertificateModal({
       onUpgradeRequest?.();
       return;
     }
-    openPrintableAuditCertificate({ ...data, auditCertificateId: certId });
+    openPrintableAuditCertificate({
+      ...data,
+      auditCertificateId: certId,
+      borehole3dSnapshotUrl: include3DSnapshot ? activeSnapshotUrl : "",
+      borehole3dSnapshotCaption: include3DSnapshot ? activeSnapshotCaption : "",
+    });
   };
 
   const handleCopyId = () => {
@@ -934,6 +972,40 @@ export function AuditCertificateModal({
               </div>
             </div>
           </div>
+
+          {/* Section 4B: Attached 3D Borehole Snapshot (when captured) */}
+          {activeSnapshotUrl && (
+            <div className="bg-wellqc-panel border border-cyan-500/30 rounded-xl p-4 space-y-3">
+              <div className="flex items-center justify-between border-b border-wellqc-border/60 pb-2">
+                <span className="font-bold text-cyan-300 text-[11px] uppercase tracking-wider">
+                  4B. 3D Borehole Visualization Evidence
+                </span>
+                <label className="inline-flex items-center gap-2 text-[11px] font-mono text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={include3DSnapshot}
+                    onChange={(e) => setInclude3DSnapshot(e.target.checked)}
+                    className="accent-cyan-500"
+                  />
+                  <span>Embed in PDF Printout</span>
+                </label>
+              </div>
+              {include3DSnapshot && (
+                <div className="rounded-lg overflow-hidden border border-slate-800 bg-slate-950 p-2 text-center space-y-1.5">
+                  <img
+                    src={activeSnapshotUrl}
+                    alt="3D Borehole Snapshot"
+                    className="max-h-56 mx-auto rounded object-contain"
+                  />
+                  {activeSnapshotCaption && (
+                    <div className="text-[10px] font-mono text-slate-400">
+                      {activeSnapshotCaption}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Section 5: Official Sign-Off Block */}
           <div className="bg-wellqc-panel border border-wellqc-border rounded-xl p-4 space-y-3">

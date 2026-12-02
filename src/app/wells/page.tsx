@@ -24,8 +24,10 @@ import {
   MinusSquare,
   UploadCloud,
   Lock,
+  Box,
 } from "lucide-react";
 import { PaystackUpgradeModal } from "@/components/payments/paystack-upgrade-modal";
+import { MultiWell3DPadViewer } from "@/components/well-log/multi-well-3d-pad-viewer";
 
 interface PersistedInspectedWell {
   id: string;
@@ -60,7 +62,7 @@ export default function WellAssetsManagementPage() {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed && parsed.id && parsed.name) {
-          setPersistedWell(parsed);
+          queueMicrotask(() => setPersistedWell(parsed));
         }
       }
     } catch { }
@@ -101,6 +103,7 @@ export default function WellAssetsManagementPage() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isBulkDeleteModalOpen, setIsBulkDeleteModalOpen] = useState(false);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  const [pad3DOpen, setPad3DOpen] = useState(false);
 
   // Single Delete state
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -348,7 +351,21 @@ export default function WellAssetsManagementPage() {
             </div>
           </div>
 
-          <div className="flex items-center space-x-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {wells.length >= 2 && (
+              <button
+                type="button"
+                onClick={() => setPad3DOpen(true)}
+                className="px-3.5 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 hover:text-white font-mono font-bold text-xs transition-colors flex items-center space-x-1.5 cursor-pointer"
+                title="Open 2–5 wells side-by-side in a shared 3D subsurface pad with formation correlation ribbons"
+              >
+                <Box className="w-3.5 h-3.5 text-cyan-400" />
+                <span>
+                  3D Pad View ({selectedIds.size >= 2 ? Math.min(5, selectedIds.size) : Math.min(5, wells.length)})
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={loadWells}
@@ -1023,6 +1040,18 @@ export default function WellAssetsManagementPage() {
             </div>
           </div>
         )}
+        {/* Multi-Well 3D Pad / Field Offset Correlation Modal */}
+        {pad3DOpen && wells.length >= 2 && (
+          <MultiWell3DPadViewer
+            selectedWells={
+              selectedIds.size >= 2
+                ? wells.filter((w) => selectedIds.has(w.id)).slice(0, 5)
+                : wells.slice(0, 5)
+            }
+            onClose={() => setPad3DOpen(false)}
+          />
+        )}
+
         {/* Paystack License Upgrade Modal */}
         <PaystackUpgradeModal
           isOpen={upgradeModalOpen}

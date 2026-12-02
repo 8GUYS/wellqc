@@ -14,6 +14,7 @@ from backend.app.core.security import normalize_role, hash_password
 from backend.app.core.tenancy import get_or_create_organization, is_org_schema_ready
 from backend.app.models.models import (
     User,
+    Organization,
     ActivityLog,
     APIToken,
     CustomAlias,
@@ -100,11 +101,13 @@ def list_admin_purchases(
     users_by_id = {u.id: u for u in users}
 
     total_pro_purchases = 0
+    total_team_purchases = 0
     total_enterprise_purchases = 0
     total_pro_settled_amount_ngn = 0
     total_pro_settled_amount_usd = 0
 
-    active_pro_users = sum(1 for u in users if (u.tier or "").upper() == "PRO")
+    active_pro_users = sum(1 for u in users if (u.tier or "").upper() in ("PRO", "TEAM"))
+    active_team_users = sum(1 for u in users if (u.tier or "").upper() == "TEAM")
     active_enterprise_users = sum(1 for u in users if (u.tier or "").upper() == "ENTERPRISE")
     active_free_users = sum(1 for u in users if (u.tier or "").upper() in ("FREE", ""))
 
@@ -115,18 +118,26 @@ def list_admin_purchases(
     for t in transactions:
         user = users_by_id.get(t.userId)
         plan_str = (t.plan or "").upper()
-        is_pro = "PRO" in plan_str or "SINGLE" in plan_str
+        is_team = "TEAM" in plan_str
         is_enterprise = "ENTERPRISE" in plan_str
+        is_pro = "PRO" in plan_str or "SINGLE" in plan_str or is_team
         is_success = (t.status or "").upper() == "SUCCESS"
 
-        if is_pro and is_success:
-            total_pro_purchases += 1
-            if (t.currency or "").upper() == "NGN":
-                total_pro_settled_amount_ngn += t.amount // 100
+        if is_success:
+            settled_major = round((t.amount or 0) / 100, 2)
+            if (t.currency or "NGN").upper() == "NGN":
+                total_pro_settled_amount_ngn += settled_major
             else:
-                total_pro_settled_amount_usd += t.amount // 100
-        elif is_enterprise and is_success:
-            total_enterprise_purchases += 1
+                total_pro_settled_amount_usd += settled_major
+
+            if is_team:
+                total_team_purchases += 1
+                total_pro_purchases += 1
+            elif is_enterprise:
+                total_enterprise_purchases += 1
+                total_pro_purchases += 1
+            else:
+                total_pro_purchases += 1
 
         record_sig = f"{t.reference}|{t.amount}|{t.currency}|{t.status}|{t.createdAt}"
         hash_accumulator.update(record_sig.encode("utf-8"))
@@ -140,6 +151,7 @@ def list_admin_purchases(
             "userDepartment": user.department if user else "Subsurface Analytics",
             "plan": t.plan,
             "isPro": is_pro,
+            "isTeam": is_team,
             "isEnterprise": is_enterprise,
             "amount": t.amount,
             "currency": t.currency or "NGN",
@@ -156,14 +168,16 @@ def list_admin_purchases(
     return {
         "summary": {
             "totalProPurchases": total_pro_purchases,
+            "totalTeamPurchases": total_team_purchases,
             "totalEnterprisePurchases": total_enterprise_purchases,
             "totalPurchases": len([t for t in transactions if (t.status or "").upper() == "SUCCESS"]),
             "totalTransactions": len(transactions),
             "activeProUsers": active_pro_users,
+            "activeTeamUsers": active_team_users,
             "activeEnterpriseUsers": active_enterprise_users,
             "activeFreeUsers": active_free_users,
-            "totalProSettledAmountNgn": total_pro_settled_amount_ngn,
-            "totalProSettledAmountUsd": total_pro_settled_amount_usd,
+            "totalProSettledAmountNgn": round(total_pro_settled_amount_ngn, 2),
+            "totalProSettledAmountUsd": round(total_pro_settled_amount_usd, 2),
             "complianceStatus": compliance_status,
             "licenseAllocationRatio": license_ratio,
             "complianceAuditHash": hash_accumulator.hexdigest(),
@@ -1080,6 +1094,374 @@ def revoke_invite(
     db.add(audit)
     db.commit()
     return {"success": True, "message": f"Invitation for '{invite.email}' has been revoked."}
+
+
+class UpdateInviteRequest(BaseModel):
+    planTier: Optional[str] = None
+    maxSeats: Optional[int] = None
+    expiryDays: Optional[int] = None
+    contactName: Optional[str] = None
+    notes: Optional[str] = None
+    reactivate: Optional[bool] = False
+
+
+@router.patch("/invites/{invite_id}")
+def update_invite(
+    invite_id: str,
+    req: UpdateInviteRequest,
+    admin: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+):
+    """Update a client invitation's tier, seat count, notes, or extend/reactivate its expiry."""
+    invite = db.query(ClientInvite).filter(ClientInvite.id == invite_id).first()
+    if not invite:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invitation not found.")
+    if invite.status == "ACCEPTED":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot edit an invitation that has already been redeemed.",
+        )
+
+    if req.planTier:
+        tier = req.planTier.strip().upper()
+        if tier in ("PRO", "TEAM", "ENTERPRISE"):
+            invite.planTier = tier
+    if req.maxSeats is not None:
+        invite.maxSeats = max(1, min(int(req.maxSeats), 500))
+    if req.contactName is not None:
+        invite.contactName = req.contactName.strip() or None
+    if req.notes is not None:
+        invite.notes = req.notes.strip() or None
+    if req.expiryDays is not None:
+        days = max(1, min(int(req.expiryDays), 90))
+        invite.expiresAt = datetime.now(timezone.utc) + timedelta(days=days)
+        invite.status = "PENDING"
+    elif req.reactivate:
+        invite.status = "PENDING"
+        if invite.expiresAt:
+            exp = invite.expiresAt
+            if exp.tzinfo is None:
+                exp = exp.replace(tzinfo=timezone.utc)
+            if exp < datetime.now(timezone.utc):
+                invite.expiresAt = datetime.now(timezone.utc) + timedelta(days=7)
+
+    db.add(
+        ActivityLog(
+            userId=admin.id,
+            userName=admin.name,
+            userRole=admin.role,
+            action="UPDATE_INVITE",
+            targetType="CLIENT_INVITE",
+            targetId=invite.id,
+            details=f"Admin updated invite for '{invite.email}' ({invite.company}) — tier={invite.planTier}, maxSeats={invite.maxSeats}, status={invite.status}.",
+        )
+    )
+    db.commit()
+    db.refresh(invite)
+
+    return {
+        "success": True,
+        "message": f"Invitation for '{invite.email}' updated.",
+        "invite": {
+            "id": invite.id,
+            "email": invite.email,
+            "company": invite.company,
+            "planTier": invite.planTier,
+            "maxSeats": invite.maxSeats,
+            "status": invite.status,
+            "expiresAt": invite.expiresAt.isoformat(),
+        },
+    }
+
+
+# ============================================================================
+# Platform Admin: Company Workspaces (Organizations) Full CRUD
+# ============================================================================
+
+class AdminCreateOrganizationRequest(BaseModel):
+    name: str
+    planTier: Optional[str] = "TEAM"
+    maxSeats: Optional[int] = 10
+    ownerEmail: Optional[str] = None
+
+
+class AdminUpdateOrganizationRequest(BaseModel):
+    name: Optional[str] = None
+    planTier: Optional[str] = None
+    maxSeats: Optional[int] = None
+    addMemberEmail: Optional[str] = None
+    addMemberRole: Optional[str] = "MEMBER"
+    removeMemberId: Optional[str] = None
+
+
+@router.get("/organizations")
+def list_admin_organizations(
+    admin: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+):
+    """List all Company Workspaces (Organizations) with live seat, well, alias, and invite metrics."""
+    if not is_org_schema_ready():
+        return {"organizations": [], "schemaReady": False}
+
+    orgs = db.query(Organization).order_by(desc(Organization.createdAt)).all()
+    items = []
+    for org in orgs:
+        members = (
+            db.query(User)
+            .filter(User.organizationId == org.id)
+            .order_by(User.createdAt.asc())
+            .all()
+        )
+        well_count = db.query(Well).filter(Well.organizationId == org.id).count()
+        alias_count = db.query(CustomAlias).filter(CustomAlias.organizationId == org.id).count()
+        pending_invite_count = (
+            db.query(ClientInvite)
+            .filter(ClientInvite.organizationId == org.id, ClientInvite.status == "PENDING")
+            .count()
+        )
+        items.append({
+            "id": org.id,
+            "name": org.name,
+            "slug": org.slug,
+            "planTier": (org.planTier or "PRO").upper(),
+            "maxSeats": org.maxSeats or 10,
+            "seatsUsed": len(members),
+            "wellCount": well_count,
+            "aliasCount": alias_count,
+            "pendingInvites": pending_invite_count,
+            "createdAt": org.createdAt.isoformat() if org.createdAt else "",
+            "members": [
+                {
+                    "id": m.id,
+                    "name": m.name,
+                    "email": m.email,
+                    "orgRole": getattr(m, "orgRole", None) or "MEMBER",
+                    "tier": (m.tier or "FREE").upper(),
+                }
+                for m in members
+            ],
+        })
+    return {"organizations": items, "schemaReady": True}
+
+
+@router.post("/organizations", status_code=status.HTTP_201_CREATED)
+def create_admin_organization(
+    req: AdminCreateOrganizationRequest,
+    admin: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+):
+    """Create a new Operator Company Workspace and optionally attach an initial ORG_ADMIN."""
+    if not is_org_schema_ready():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Company Workspaces migration is still pending in the database.",
+        )
+
+    clean_name = (req.name or "").strip()
+    if len(clean_name) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Workspace name must be at least 2 characters.",
+        )
+
+    plan_tier = (req.planTier or "TEAM").strip().upper()
+    if plan_tier not in ("PRO", "TEAM", "ENTERPRISE"):
+        plan_tier = "TEAM"
+    max_seats = max(1, min(int(req.maxSeats or 10), 500))
+
+    org = get_or_create_organization(db, clean_name, plan_tier=plan_tier, max_seats=max_seats)
+    org.planTier = plan_tier
+    org.maxSeats = max_seats
+
+    attached_owner = None
+    if req.ownerEmail and req.ownerEmail.strip():
+        owner_email = req.ownerEmail.strip().lower()
+        owner_user = db.query(User).filter(User.email == owner_email).first()
+        if not owner_user:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"No registered user found with email '{owner_email}'.",
+            )
+        owner_user.organizationId = org.id
+        owner_user.orgRole = "ORG_ADMIN"
+        if (owner_user.tier or "FREE").upper() == "FREE":
+            owner_user.tier = plan_tier
+        db.query(Well).filter(
+            Well.ownerId == owner_user.id, Well.organizationId.is_(None)
+        ).update({"organizationId": org.id}, synchronize_session=False)
+        attached_owner = owner_user.email
+
+    db.add(
+        ActivityLog(
+            userId=admin.id,
+            userName=admin.name,
+            userRole=admin.role,
+            action="ADMIN_CREATE_WORKSPACE",
+            targetType="ORGANIZATION",
+            targetId=org.id,
+            details=f"Admin created workspace '{org.name}' ({plan_tier}, {max_seats} seats)"
+            + (f" with ORG_ADMIN {attached_owner}." if attached_owner else "."),
+        )
+    )
+    db.commit()
+    db.refresh(org)
+
+    return {
+        "success": True,
+        "message": f"Company Workspace '{org.name}' created.",
+        "organization": {
+            "id": org.id,
+            "name": org.name,
+            "slug": org.slug,
+            "planTier": org.planTier,
+            "maxSeats": org.maxSeats,
+        },
+    }
+
+
+@router.patch("/organizations/{org_id}")
+def update_admin_organization(
+    org_id: str,
+    req: AdminUpdateOrganizationRequest,
+    admin: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+):
+    """Update an Operator Workspace's name, tier, seat quota, or membership."""
+    if not is_org_schema_ready():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Company Workspaces migration is still pending in the database.",
+        )
+
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if not org:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found.")
+
+    changes = []
+    if req.name and req.name.strip():
+        clean_name = req.name.strip()
+        if len(clean_name) < 2:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Workspace name must be at least 2 characters.")
+        if clean_name != org.name:
+            changes.append(f"name='{clean_name}'")
+            org.name = clean_name
+
+    if req.planTier:
+        tier = req.planTier.strip().upper()
+        if tier in ("PRO", "TEAM", "ENTERPRISE") and tier != org.planTier:
+            changes.append(f"tier={tier}")
+            org.planTier = tier
+
+    if req.maxSeats is not None:
+        seats = max(1, min(int(req.maxSeats), 500))
+        if seats != org.maxSeats:
+            changes.append(f"maxSeats={seats}")
+            org.maxSeats = seats
+
+    if req.addMemberEmail and req.addMemberEmail.strip():
+        email = req.addMemberEmail.strip().lower()
+        target_user = db.query(User).filter(User.email == email).first()
+        if not target_user:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"User '{email}' not found.",
+            )
+        role_val = (req.addMemberRole or "MEMBER").strip().upper()
+        if role_val not in ("ORG_ADMIN", "MEMBER"):
+            role_val = "MEMBER"
+        target_user.organizationId = org.id
+        target_user.orgRole = role_val
+        if (target_user.tier or "FREE").upper() == "FREE":
+            target_user.tier = org.planTier or "TEAM"
+        changes.append(f"added {email} ({role_val})")
+
+    if req.removeMemberId and req.removeMemberId.strip():
+        rem_user = (
+            db.query(User)
+            .filter(User.id == req.removeMemberId.strip(), User.organizationId == org.id)
+            .first()
+        )
+        if rem_user:
+            rem_user.organizationId = None
+            rem_user.orgRole = "MEMBER"
+            changes.append(f"removed {rem_user.email}")
+
+    db.add(
+        ActivityLog(
+            userId=admin.id,
+            userName=admin.name,
+            userRole=admin.role,
+            action="ADMIN_UPDATE_WORKSPACE",
+            targetType="ORGANIZATION",
+            targetId=org.id,
+            details=f"Admin updated workspace '{org.name}': {', '.join(changes) or 'no changes'}.",
+        )
+    )
+    db.commit()
+    db.refresh(org)
+
+    return {
+        "success": True,
+        "message": f"Workspace '{org.name}' updated.",
+        "organization": {
+            "id": org.id,
+            "name": org.name,
+            "slug": org.slug,
+            "planTier": org.planTier,
+            "maxSeats": org.maxSeats,
+        },
+    }
+
+
+@router.delete("/organizations/{org_id}")
+def delete_admin_organization(
+    org_id: str,
+    admin: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+):
+    """Delete a Company Workspace while safely preserving all user wells and aliases."""
+    if not is_org_schema_ready():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Company Workspaces migration is still pending in the database.",
+        )
+
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if not org:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found.")
+
+    org_name = org.name
+    db.query(User).filter(User.organizationId == org.id).update(
+        {"organizationId": None, "orgRole": "MEMBER"}, synchronize_session=False
+    )
+    db.query(Well).filter(Well.organizationId == org.id).update(
+        {"organizationId": None}, synchronize_session=False
+    )
+    db.query(CustomAlias).filter(CustomAlias.organizationId == org.id).update(
+        {"organizationId": None}, synchronize_session=False
+    )
+    db.query(ClientInvite).filter(ClientInvite.organizationId == org.id).update(
+        {"organizationId": None, "status": "REVOKED"}, synchronize_session=False
+    )
+
+    db.delete(org)
+    db.add(
+        ActivityLog(
+            userId=admin.id,
+            userName=admin.name,
+            userRole=admin.role,
+            action="ADMIN_DELETE_WORKSPACE",
+            targetType="ORGANIZATION",
+            targetId=org_id,
+            details=f"Admin deleted Company Workspace '{org_name}'. Members and well assets were safely detached.",
+        )
+    )
+    db.commit()
+
+    return {
+        "success": True,
+        "message": f"Company Workspace '{org_name}' deleted. All user wells were safely preserved.",
+    }
 
 
 

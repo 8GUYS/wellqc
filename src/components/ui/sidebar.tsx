@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useCurrentUser } from "@/components/layout/user-context";
 import {
   UploadCloud,
   Database,
@@ -50,46 +51,14 @@ export function Sidebar({ currentRole, mobileOpen = false, onCloseMobileNav }: S
       return false;
     }
   });
-  const [userProfile, setUserProfile] = useState<{
-    name: string;
-    department: string;
-    role: string;
-    tier: string;
-    avatarUrl: string;
-  }>({
-    name: "Petrophysicist",
-    department: "Subsurface Analytics",
-    role: currentRole || "USER",
-    tier: "FREE",
-    avatarUrl: "",
-  });
-
-  useEffect(() => {
-    // Load active profile details for sidebar card
-    async function loadProfile() {
-      try {
-        const res = await fetch("/api/auth/me", { cache: "no-store" });
-        if (res.ok) {
-          const { user } = await res.json();
-          if (user) {
-            setUserProfile({
-              name: user.name || "Petrophysicist",
-              department: user.department || "Subsurface Analytics",
-              role: user.role || currentRole || "USER",
-              tier: (user.tier || "FREE").toUpperCase(),
-              avatarUrl: user.avatarUrl || "",
-            });
-          }
-        }
-      } catch { }
-    }
-
-    loadProfile();
-
-    const handleUserUpdate = () => loadProfile();
-    window.addEventListener("wellqc_user_updated", handleUserUpdate);
-    return () => window.removeEventListener("wellqc_user_updated", handleUserUpdate);
-  }, [currentRole]);
+  const ctxUser = useCurrentUser();
+  const userProfile = {
+    name: ctxUser?.name || "Petrophysicist",
+    department: ctxUser?.department || "Subsurface Analytics",
+    role: (ctxUser?.role || currentRole || "USER").toUpperCase(),
+    tier: (ctxUser?.tier || "FREE").toUpperCase(),
+    avatarUrl: ctxUser?.avatarUrl || "",
+  };
 
   const toggleCollapsed = () => {
     setCollapsed((prev) => {
@@ -101,7 +70,9 @@ export function Sidebar({ currentRole, mobileOpen = false, onCloseMobileNav }: S
     });
   };
 
-  const isFreeTier = userProfile.tier === "FREE" && (currentRole || userProfile.role) !== "ADMIN";
+  const isFreeTier =
+    !["PRO", "TEAM", "ENTERPRISE"].includes(userProfile.tier) &&
+    (currentRole || userProfile.role) !== "ADMIN";
 
   // Prevent background page scrolling and support Escape key when mobile drawer is open
   useEffect(() => {

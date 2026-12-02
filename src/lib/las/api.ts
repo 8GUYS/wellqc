@@ -50,18 +50,33 @@ export interface ApplyFixesResponse {
   cleanedCsvText: string;
 }
 
+export class LASApiError extends Error {
+  status: number;
+  detail: string;
+  constructor(message: string, status: number, detail?: string) {
+    super(message);
+    this.name = "LASApiError";
+    this.status = status;
+    this.detail = detail || message;
+  }
+}
+
 /**
  * Single-call parse, QA analysis, and AI summary (no DB writes)
  */
-export async function analyzeLAS(content: string): Promise<AnalyzeLASResponse> {
+export async function analyzeLAS(content: string, fileName?: string): Promise<AnalyzeLASResponse> {
   const res = await fetch("/api/las/analyze", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ content }),
+    body: JSON.stringify({ content, fileName }),
   });
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}));
-    throw new Error(errorData.detail || `LAS analysis failed with status ${res.status}`);
+    const detail =
+      typeof errorData.detail === "string"
+        ? errorData.detail
+        : `LAS analysis failed with status ${res.status}`;
+    throw new LASApiError(detail, res.status, detail);
   }
   return res.json();
 }

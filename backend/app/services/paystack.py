@@ -30,31 +30,87 @@ from backend.app.schemas.payment import PlanDefinition
 PLANS_CATALOG: Dict[str, Dict[str, Any]] = {
     "PRO_MONTHLY": {
         "id": "PRO_MONTHLY",
-        "name": "WellQC Pro",
-        "badge": "Most Popular",
-        "description": "Unlimited petrophysical quality assurance, automated repair, and NUPRC certification for active subsurface teams.",
-        "amount_ngn": 7500000,  # ₦75,000.00 (in kobo)
-        "amount_usd": 4900,     # $49.00 (in cents)
-        "display_price_ngn": "₦75,000 / month",
-        "display_price_usd": "$49 / month",
+        "name": "WellQC+ Professional",
+        "badge": "Single Workstation",
+        "description": "Licensed single-seat petrophysical workstation with unlimited LAS 2.0/3.0 ingestion, 2D/3D Borehole Engine, ML Quality Engine, and NUPRC certification.",
+        "amount_ngn": 22500000,  # ₦225,000.00 (in kobo)
+        "amount_usd": 14900,     # $149.00 (in cents)
+        "display_price_ngn": "₦225,000 / month",
+        "display_price_usd": "$149 / month",
         "interval": "monthly",
         "target_tier": "PRO",
         "features": [
+            "1 Licensed Petrophysicist Seat",
             "Unlimited LAS 2.0 / 3.0 File Ingestion",
-            "Full API RP 66 Mnemonic Standardisation",
-            "4-Step QA Engine & Non-Destructive Repair",
-            "Spline, KNN & Linear Gap Imputation",
-            "Form WQC-08-A NUPRC Compliance Certificates",
-            "Cryptographic SHA-256 Verification Stamp",
-            "Multi-Well Wireline Offset Correlation",
+            "Interactive 3D Borehole Engine & Core Cutaway",
+            "Full ML Quality Engine (Spline, KNN, RF, GB)",
+            "API RP 66 Mnemonic Standardisation & Custom Aliases",
+            "Form WQC-08-A NUPRC Certificates & SHA-256 Stamps",
+        ],
+        "popular": False,
+    },
+    "PRO_ANNUAL": {
+        "id": "PRO_ANNUAL",
+        "name": "WellQC+ Professional (Annual)",
+        "badge": "Save 2 Months",
+        "description": "Annual single-seat workstation license with 2 months free, unlimited LAS ingestion, 3D Borehole Engine, and certified NUPRC reporting.",
+        "amount_ngn": 225000000,  # ₦2,250,000.00 (in kobo)
+        "amount_usd": 149000,     # $1,490.00 (in cents)
+        "display_price_ngn": "₦2,250,000 / year",
+        "display_price_usd": "$1,490 / year",
+        "interval": "annually",
+        "target_tier": "PRO",
+        "features": [
+            "Everything in Professional Monthly",
+            "2 Months Free with Annual Billing",
+            "Priority Email & Subsurface Engineering Support",
+        ],
+        "popular": False,
+    },
+    "TEAM_MONTHLY": {
+        "id": "TEAM_MONTHLY",
+        "name": "WellQC+ Team Workspace",
+        "badge": "Most Popular",
+        "description": "Shared Company Workspace for up to 10 engineers from the same operator—shared well assets, 3D dossiers, operator alias dictionaries, and ORG_ADMIN seat controls.",
+        "amount_ngn": 89000000,  # ₦890,000.00 (in kobo)
+        "amount_usd": 59000,     # $590.00 (in cents)
+        "display_price_ngn": "₦890,000 / month",
+        "display_price_usd": "$590 / month",
+        "interval": "monthly",
+        "target_tier": "TEAM",
+        "features": [
+            "Up to 10 Licensed Seats in Shared Company Workspace",
+            "Shared Well Assets, 3D Borehole Dossiers & QA Audits",
+            "Shared Operator API RP 66 Custom Alias Dictionary",
+            "ORG_ADMIN Teammate Invites & Seat Governance",
+            "Multi-Well Offset Correlation & Formation Tops",
+            "Unlimited NUPRC Form WQC-08-A Batch Certificates",
+        ],
+        "popular": True,
+    },
+    "TEAM_ANNUAL": {
+        "id": "TEAM_ANNUAL",
+        "name": "WellQC+ Team Workspace (Annual)",
+        "badge": "Best Value · Team",
+        "description": "Annual 10-seat Company Workspace license with 2 months free for operating teams and subsurface consultancies.",
+        "amount_ngn": 890000000,  # ₦8,900,000.00 (in kobo)
+        "amount_usd": 590000,     # $5,900.00 (in cents)
+        "display_price_ngn": "₦8,900,000 / year",
+        "display_price_usd": "$5,900 / year",
+        "interval": "annually",
+        "target_tier": "TEAM",
+        "features": [
+            "Everything in Team Workspace Monthly (10 Seats)",
+            "2 Months Free with Annual Billing",
+            "Dedicated Petrophysical Onboarding Session",
         ],
         "popular": True,
     },
     "ENTERPRISE_ANNUAL": {
         "id": "ENTERPRISE_ANNUAL",
-        "name": "WellQC Enterprise",
+        "name": "WellQC+ Enterprise",
         "badge": "Corporate Fleet",
-        "description": "Dedicated basin-scale petrophysical workflows, custom dictionaries, priority SLA, and multi-tenant fleet administration.",
+        "description": "Dedicated basin-scale single source of truth with unlimited seats, custom SLA, private cloud/VPC deployment, and regulatory audit pipelines.",
         "amount_ngn": 4500000000,  # ₦45,000,000.00 (in kobo)
         "amount_usd": 4500000,     # $45,000.00 (in cents)
         "display_price_ngn": "₦45,000,000 / year",
@@ -62,32 +118,12 @@ PLANS_CATALOG: Dict[str, Dict[str, Any]] = {
         "interval": "annually",
         "target_tier": "ENTERPRISE",
         "features": [
-            "Everything in Pro included",
-            "Unlimited Fleet & Field Multi-Tenant Seats",
-            "Custom Corporate Mnemonic Dictionary Aliases",
-            "Dedicated NUPRC Regulatory Audit Pipeline",
-            "Enterprise SAML 2.0 & Azure Active Directory SSO",
-            "Direct Cloud Storage Sync (AWS S3 & Azure Blob)",
-            "Dedicated Petrophysical SRE Support & 99.95% SLA",
-        ],
-        "popular": False,
-    },
-    "SINGLE_CHECK": {
-        "id": "SINGLE_CHECK",
-        "name": "Single Well Inspection Pack",
-        "badge": "Ad-Hoc Pass",
-        "description": "Single well LAS inspection, complete automated repair pass, and certified NUPRC export.",
-        "amount_ngn": 2500000,  # ₦25,000.00 (in kobo)
-        "amount_usd": 1900,     # $19.00 (in cents)
-        "display_price_ngn": "₦25,000 / pass",
-        "display_price_usd": "$19 / pass",
-        "interval": "one-time",
-        "target_tier": "PRO",
-        "features": [
-            "1 Certified Cleaned LAS Export",
-            "Official Form WQC-08-A Certificate",
-            "1-Month Cloud Storage & Audit Lineage",
-            "Full Anomaly Remediation & Despiking Pass",
+            "Everything in Team Workspace included",
+            "Unlimited Fleet & Multi-Basin Workspace Seats",
+            "Dedicated VPC / Private Neon & R2 Cloud Deployment",
+            "Enterprise SAML 2.0 / Azure AD SSO & Custom Audit SLA",
+            "Direct API, Webhook & NUPRC Regulatory Pipelines",
+            "Dedicated Petrophysical SRE Support (99.95% SLA)",
         ],
         "popular": False,
     },
@@ -117,14 +153,18 @@ def get_plan_catalog() -> List[PlanDefinition]:
 
 
 def normalize_plan_id(plan_id: str) -> str:
-    """Normalize aliases like 'PRO' to canonical 'PRO_MONTHLY'."""
+    """Normalize plan aliases to canonical catalog IDs."""
     p = (plan_id or "").strip().upper()
     if p in ("PRO", "PRO_MONTHLY"):
         return "PRO_MONTHLY"
+    if p in ("PRO_ANNUAL", "PRO_YEARLY"):
+        return "PRO_ANNUAL"
+    if p in ("TEAM", "TEAM_MONTHLY"):
+        return "TEAM_MONTHLY"
+    if p in ("TEAM_ANNUAL", "TEAM_YEARLY"):
+        return "TEAM_ANNUAL"
     if p in ("ENTERPRISE", "ENTERPRISE_ANNUAL"):
         return "ENTERPRISE_ANNUAL"
-    if p in ("SINGLE_CHECK", "PASS", "CREDITS"):
-        return "SINGLE_CHECK"
     return p
 
 

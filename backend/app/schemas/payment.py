@@ -23,8 +23,22 @@ class InitializePaymentRequest(BaseModel):
     @classmethod
     def validate_plan_id(cls, v: str) -> str:
         plan = (v or "").strip().upper()
-        if plan not in ("PRO_MONTHLY", "ENTERPRISE_ANNUAL", "SINGLE_CHECK", "PRO", "ENTERPRISE"):
-            raise ValueError("Invalid plan_id specified.")
+        valid_plans = {
+            "PRO",
+            "PRO_MONTHLY",
+            "PRO_ANNUAL",
+            "PRO_YEARLY",
+            "TEAM",
+            "TEAM_MONTHLY",
+            "TEAM_ANNUAL",
+            "TEAM_YEARLY",
+            "ENTERPRISE",
+            "ENTERPRISE_ANNUAL",
+        }
+        if plan not in valid_plans:
+            raise ValueError(
+                f"Invalid plan_id '{plan}'. Choose PRO_MONTHLY, PRO_ANNUAL, TEAM_MONTHLY, TEAM_ANNUAL, or ENTERPRISE_ANNUAL."
+            )
         return plan
 
 

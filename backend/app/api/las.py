@@ -13,6 +13,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from backend.app.core.database import SessionLocal, get_db, set_rls_context
 from backend.app.core.dependencies import get_current_user, get_current_user_optional
+from backend.app.core.limits import MAX_BATCH_FILES, MAX_LAS_FILE_BYTES, MAX_LAS_FILE_MB
 from backend.app.core.security import normalize_role
 from backend.app.models.models import (
     ActivityLog,
@@ -82,29 +83,15 @@ def check_limit(
 ):
     tier = (current_user.tier or "FREE").upper()
     role = normalize_role(current_user.role)
-    if tier != "FREE" or role == "ADMIN":
-        return {
-            "allowed": True,
-            "tier": tier,
-            "freeChecksUsed": current_user.freeChecksUsed or 0,
-            "maxFreeChecks": 3,
-            "remainingChecks": None,
-            "limitReached": False,
-        }
-
-    uploaded_count = db.query(LASFile).filter(
-        (LASFile.ownerId == current_user.id) | (LASFile.uploadedById == current_user.id)
-    ).count()
-    checks_used = max(current_user.freeChecksUsed or 0, uploaded_count)
-    allowed = checks_used < 3
-
+    is_licensed = tier in ("PRO", "TEAM", "ENTERPRISE") or role == "ADMIN"
     return {
-        "allowed": allowed,
+        "allowed": is_licensed,
         "tier": tier,
-        "freeChecksUsed": checks_used,
-        "maxFreeChecks": 3,
-        "remainingChecks": max(0, 3 - checks_used),
-        "limitReached": not allowed,
+        "freeChecksUsed": 0,
+        "maxFreeChecks": 0,
+        "remainingChecks": None if is_licensed else 0,
+        "limitReached": not is_licensed,
+        "licenseRequired": not is_licensed,
     }
 
 
@@ -115,28 +102,23 @@ def get_check_status(
 ):
     tier = (current_user.tier or "FREE").upper()
     role = normalize_role(current_user.role)
-    if tier != "FREE" or role == "ADMIN":
-        return {
-            "tier": tier,
-            "freeChecksUsed": current_user.freeChecksUsed or 0,
-            "maxFreeChecks": 3,
-            "remainingChecks": None,
-            "limitReached": False,
-        }
-
-    uploaded_count = db.query(LASFile).filter(
-        (LASFile.ownerId == current_user.id) | (LASFile.uploadedById == current_user.id)
-    ).count()
-    checks_used = max(current_user.freeChecksUsed or 0, uploaded_count)
-    limit_reached = checks_used >= 3
-
+    is_licensed = tier in ("PRO", "TEAM", "ENTERPRISE") or role == "ADMIN"
     return {
         "tier": tier,
-        "freeChecksUsed": checks_used,
-        "maxFreeChecks": 3,
-        "remainingChecks": max(0, 3 - checks_used),
-        "limitReached": limit_reached,
+        "freeChecksUsed": 0,
+        "maxFreeChecks": 0,
+        "remainingChecks": None if is_licensed else 0,
+        "limitReached": not is_licensed,
+        "licenseRequired": not is_licensed,
     }
+
+
+def _enforce_las_file_size(content: str, file_name: str) -> None:
+    if len(content.encode("utf-8")) > MAX_LAS_FILE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"File '{file_name}' exceeds the {MAX_LAS_FILE_MB}MB per-file size limit.",
+        )
 
 
 @router.post("/analyze")
@@ -151,6 +133,7 @@ def analyze_las_endpoint(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="LAS file content is required.",
         )
+    _enforce_las_file_size(content, getattr(req, "fileName", None) or "uploaded-well-log.las")
 
     server_aliases = _get_user_aliases(db, current_user)
     parsed = _parse_or_400(content, server_aliases)
@@ -217,6 +200,7 @@ def handle_las(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="LAS file content is required.",
         )
+    _enforce_las_file_size(content, file_name)
 
     server_aliases = _get_user_aliases(db, current_user)
     parsed = _parse_or_400(content, server_aliases)
@@ -284,16 +268,11 @@ def handle_las(
 
     tier = (user.tier or "FREE").upper()
     role = normalize_role(user.role)
-    if tier == "FREE" and role != "ADMIN":
-        uploaded_count = db.query(LASFile).filter(
-            (LASFile.ownerId == user.id) | (LASFile.uploadedById == user.id)
-        ).count()
-        checks_used = max(user.freeChecksUsed or 0, uploaded_count)
-        if checks_used >= 3:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Free tier limit reached: Free accounts cannot upload more than 3 LAS files. Please upgrade to WellQC Pro for unlimited uploads.",
-            )
+    if tier not in ("PRO", "TEAM", "ENTERPRISE") and role != "ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail="An active WellQC+ Professional, Team Workspace, or Enterprise license is required to ingest LAS files. Visit /pricing to activate your license.",
+        )
 
     return commit_las_file_transaction(
         db=db,
@@ -575,6 +554,7 @@ from pydantic import BaseModel as _BaseModel  # noqa: E402
 class BatchItem(_BaseModel):
     content:  str
     fileName: str
+    clientId: Optional[str] = None
 
 
 class BatchRequest(_BaseModel):
@@ -589,17 +569,17 @@ async def submit_batch(
 ):
     """
     Enqueue a batch of LAS files for async background ingestion.
-    Returns a job_id the client polls via GET /api/las/job/{job_id}/stream.
-
-    Freemium cap is enforced per-file inside the background task so the
-    per-file SSE event can carry the rejection reason rather than failing
-    the whole batch at submit time.
+    Returns a job_id the client streams via GET /api/las/job/{job_id}/stream.
     """
     files = req.files
     if not files:
         raise HTTPException(status_code=400, detail="No files provided.")
-    if len(files) > 20:
-        raise HTTPException(status_code=400, detail="Maximum 20 files per batch.")
+    if len(files) > MAX_BATCH_FILES:
+        raise HTTPException(status_code=400, detail=f"Maximum {MAX_BATCH_FILES} files per batch.")
+
+    for item in files:
+        fname = (item.fileName or "").strip() or "uploaded-well-log.las"
+        _enforce_las_file_size(item.content or "", fname)
 
     job_id = await job_store.create_job(total=len(files), user_id=current_user.id)
 
@@ -618,8 +598,8 @@ async def _run_batch(
     user_id: str,
 ) -> None:
     """
-    Background coroutine: processes each file sequentially, pushing an SSE
-    event after each one, then signals stream end.
+    Background coroutine: processes each file sequentially, pushing numbered SSE
+    events into the replayable job log, then marks the job finished.
     """
     db = SessionLocal()
     try:
@@ -654,32 +634,29 @@ async def _run_batch_with_session(
         file_index = index + 1
         content   = (item.content or "").strip()
         file_name = (item.fileName or "").strip() or "uploaded-well-log.las"
+        client_id = (item.clientId or "").strip() or f"{file_name}#{file_index}"
 
-        # ── 1. Freemium cap check ──────────────────────────────────────────
+        # ── 1. Active License Check ────────────────────────────────────────
         tier = (user.tier or "FREE").upper()
         role = normalize_role(user.role)
-        if tier == "FREE" and role != "ADMIN":
-            from backend.app.models.models import LASFile as _LASFile
-            uploaded_count = db.query(_LASFile).filter(
-                (_LASFile.ownerId == user.id) | (_LASFile.uploadedById == user.id)
-            ).count()
-            checks_used = max(user.freeChecksUsed or 0, uploaded_count)
-            if checks_used >= 3:
-                await job_store.push_event(job_id, {
-                    "type":      "file_error",
-                    "index":     file_index,
-                    "total":     total,
-                    "fileName":  file_name,
-                    "error":     "Free tier limit reached (3 files). Upgrade to WellQC Pro.",
-                    "limitHit":  True,
-                })
-                continue
+        if tier not in ("PRO", "TEAM", "ENTERPRISE") and role != "ADMIN":
+            await job_store.push_event(job_id, {
+                "type":      "file_error",
+                "index":     file_index,
+                "total":     total,
+                "clientId":  client_id,
+                "fileName":  file_name,
+                "error":     "Active WellQC+ license required. Visit /pricing to activate your workstation.",
+                "limitHit":  True,
+            })
+            continue
 
         # ── 2. Notify: starting ───────────────────────────────────────────
         await job_store.push_event(job_id, {
             "type":     "file_start",
             "index":    file_index,
             "total":    total,
+            "clientId": client_id,
             "fileName": file_name,
         })
 
@@ -692,24 +669,31 @@ async def _run_batch_with_session(
                 content, file_name, user, db, server_aliases,
             )
         except Exception as exc:
+            err_msg = getattr(exc, "detail", None) or str(exc)
             await job_store.push_event(job_id, {
                 "type":     "file_error",
                 "index":    file_index,
                 "total":    total,
+                "clientId": client_id,
                 "fileName": file_name,
-                "error":    str(exc),
+                "error":    str(err_msg),
                 "limitHit": False,
             })
             continue
 
+        saved_well_id = result.get("wellId") or (result.get("well") or {}).get("id")
+
         # ── 4. Notify: done ───────────────────────────────────────────────
         await job_store.push_event(job_id, {
-            "type":        "file_done",
-            "index":       file_index,
-            "total":       total,
-            "fileName":    file_name,
-            "wellId":      result.get("id"),
-            "wellName":    result.get("wellName"),
+            "type":         "file_done",
+            "index":        file_index,
+            "total":        total,
+            "clientId":     client_id,
+            "fileName":     file_name,
+            "wellId":       saved_well_id,
+            "wellName":     result.get("wellName"),
+            "operator":     result.get("operator"),
+            "curveCount":   result.get("curveCount"),
             "overallScore": result.get("overallScore"),
             "qualityGrade": result.get("qualityGrade"),
         })
@@ -720,7 +704,7 @@ async def _run_batch_with_session(
             {
                 "jobId":        job_id,
                 "fileName":     file_name,
-                "wellId":       result.get("id"),
+                "wellId":       saved_well_id,
                 "wellName":     result.get("wellName"),
                 "overallScore": result.get("overallScore"),
                 "qualityGrade": result.get("qualityGrade"),
@@ -729,7 +713,7 @@ async def _run_batch_with_session(
             is_admin=normalize_role(user.role) == "ADMIN",
         ))
 
-    # ── 5. All files processed — close the stream ─────────────────────────
+    # ── 5. All files processed — mark stream finished (retain for replay) ─
     await job_store.push_event(job_id, {
         "type":  "batch_complete",
         "total": total,
@@ -781,49 +765,57 @@ def _ingest_one(
 @router.get("/job/{job_id}/stream")
 async def stream_job(
     job_id: str,
+    request: Request,
     current_user: User = Depends(get_current_user),
 ):
     """
-    Server-Sent Events stream for a batch ingestion job.
-
-    The client opens one persistent HTTP connection; this endpoint drains
-    the job's asyncio.Queue and forwards each event as an SSE frame until
-    the batch_complete sentinel is received.
-
-    Event format (text/event-stream):
-        data: {"type": "file_start"|"file_done"|"file_error"|"batch_complete", ...}
+    Server-Sent Events stream for a batch ingestion job with full replay & Last-Event-ID support.
+    Enforces job ownership (returns 404 to any user other than the creator).
     """
     job = job_store.get_job(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found or expired.")
-    if job.user_id and job.user_id != current_user.id and normalize_role(current_user.role) != "ADMIN":
+    job_owner = job.owner_id or job.user_id
+    if job_owner and job_owner != current_user.id and normalize_role(current_user.role) != "ADMIN":
         raise HTTPException(status_code=403, detail="Access denied to this batch job.")
 
+    last_event_header = request.headers.get("last-event-id", "").strip()
+    try:
+        last_sent_seq = int(last_event_header) if last_event_header else 0
+    except ValueError:
+        last_sent_seq = 0
+
     async def event_generator() -> AsyncGenerator[str, None]:
-        # Send a keep-alive comment immediately so the browser doesn't timeout
+        nonlocal last_sent_seq
         yield ": keep-alive\n\n"
 
         while True:
-            try:
-                item = await asyncio.wait_for(job.queue.get(), timeout=30.0)
-            except asyncio.TimeoutError:
-                # Send heartbeat so the connection stays alive through Render's
-                # 55-second idle timeout
-                yield ": heartbeat\n\n"
-                continue
+            async with job.condition:
+                pending = [(seq, ev) for seq, ev in job.events if seq > last_sent_seq]
+                is_done = job.finished
 
-            if item is job_store.SENTINEL:
-                # Stream finished
+                if not pending and not is_done:
+                    try:
+                        await asyncio.wait_for(job.condition.wait(), timeout=25.0)
+                    except asyncio.TimeoutError:
+                        yield ": heartbeat\n\n"
+                        continue
+                    pending = [(seq, ev) for seq, ev in job.events if seq > last_sent_seq]
+                    is_done = job.finished
+
+            for seq, ev in pending:
+                last_sent_seq = seq
+                yield f"id: {seq}\ndata: {json.dumps(ev)}\n\n"
+
+            if is_done:
                 yield "event: done\ndata: {}\n\n"
                 break
-
-            yield f"data: {json.dumps(item)}\n\n"
 
     return StreamingResponse(
         event_generator(),
         media_type="text/event-stream",
         headers={
-            "Cache-Control":    "no-cache",
+            "Cache-Control":     "no-cache",
             "X-Accel-Buffering": "no",   # disables Nginx/Render buffering
             "Connection":        "keep-alive",
         },

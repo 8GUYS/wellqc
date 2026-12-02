@@ -56,6 +56,31 @@ export async function getPlansCatalog(): Promise<PlansResponse> {
   return res.json();
 }
 
+function extractApiError(errorData: unknown, fallback: string): string {
+  if (!errorData || typeof errorData !== "object") return fallback;
+  const obj = errorData as Record<string, unknown>;
+  const detail = obj.detail ?? obj.error ?? obj.message;
+  if (typeof detail === "string" && detail.trim()) {
+    return detail;
+  }
+  if (Array.isArray(detail) && detail.length > 0) {
+    const messages = detail
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (item && typeof item === "object" && "msg" in item) {
+          return String((item as { msg: unknown }).msg);
+        }
+        return "";
+      })
+      .filter(Boolean);
+    if (messages.length > 0) return messages.join("; ");
+  }
+  if (detail && typeof detail === "object" && "message" in detail) {
+    return String((detail as { message: unknown }).message);
+  }
+  return fallback;
+}
+
 /**
  * Initialize a Paystack transaction session.
  */
@@ -78,7 +103,7 @@ export async function initializePayment(
 
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}));
-    throw new Error(errorData.detail || `Payment initialization failed (${res.status})`);
+    throw new Error(extractApiError(errorData, `Payment initialization failed (${res.status})`));
   }
 
   return res.json();
@@ -96,7 +121,7 @@ export async function verifyPaymentReference(
 
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}));
-    throw new Error(errorData.detail || `Payment verification failed (${res.status})`);
+    throw new Error(extractApiError(errorData, `Payment verification failed (${res.status})`));
   }
 
   return res.json();
@@ -126,7 +151,7 @@ export async function getPaymentHistory(): Promise<PaymentHistoryResponse> {
   const res = await fetch("/api/payments/history", { cache: "no-store" });
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}));
-    throw new Error(errorData.detail || `Failed to fetch payment history (${res.status})`);
+    throw new Error(extractApiError(errorData, `Failed to fetch payment history (${res.status})`));
   }
   return res.json();
 }

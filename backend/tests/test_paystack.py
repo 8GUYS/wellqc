@@ -98,13 +98,19 @@ def test_get_plans_catalog(client):
 
     plan_ids = [p["id"] for p in data["plans"]]
     assert "PRO_MONTHLY" in plan_ids
+    assert "TEAM_MONTHLY" in plan_ids
     assert "ENTERPRISE_ANNUAL" in plan_ids
 
-    # Verify Pro Monthly price
+    # Verify Professional Monthly price (₦225,000 / $149)
     pro = next(p for p in data["plans"] if p["id"] == "PRO_MONTHLY")
-    assert pro["amount_ngn"] == 7500000
-    assert pro["amount_usd"] == 4900
-    assert "₦75,000" in pro["display_price_ngn"]
+    assert pro["amount_ngn"] == 22500000
+    assert pro["amount_usd"] == 14900
+
+    # Verify Team Workspace Monthly price (₦890,000 / $590)
+    team = next(p for p in data["plans"] if p["id"] == "TEAM_MONTHLY")
+    assert team["amount_ngn"] == 89000000
+    assert team["amount_usd"] == 59000
+    assert "₦225,000" in pro["display_price_ngn"]
 
 
 # ============================================================================
@@ -163,7 +169,7 @@ def test_initialize_payment_authenticated_success(client):
     data = response.json()
     assert "authorization_url" in data
     assert "reference" in data
-    assert data["amount"] == 7500000
+    assert data["amount"] == 22500000
     assert data["currency"] == "NGN"
 
     # Verify transaction record exists in DB with PENDING status
@@ -173,6 +179,42 @@ def test_initialize_payment_authenticated_success(client):
     assert tx.userId == user.id
     assert tx.status == "PENDING"
     assert tx.plan == "PRO_MONTHLY"
+
+
+def test_initialize_team_and_annual_plans_succeed_in_demo_mode(client):
+    """POST /api/payments/initialize must accept TEAM_MONTHLY, TEAM_ANNUAL, and PRO_ANNUAL without 422."""
+    db = TestingSessionLocal()
+    user = create_test_user(db, tier="FREE")
+    cookies = auth_cookie(user)
+    original_secret = settings.PAYSTACK_SECRET_KEY
+    settings.PAYSTACK_SECRET_KEY = ""
+
+    try:
+        for plan_id, expected_amount in [
+            ("PRO_ANNUAL", 225000000),
+            ("TEAM_MONTHLY", 89000000),
+            ("TEAM_ANNUAL", 890000000),
+        ]:
+            resp = client.post(
+                "/api/payments/initialize",
+                json={"plan_id": plan_id, "currency": "NGN"},
+                cookies=cookies,
+            )
+            assert resp.status_code == 200, f"Expected 200 for {plan_id}, got {resp.status_code}: {resp.text}"
+            payload = resp.json()
+            assert payload["plan_id"] == plan_id
+            assert payload["amount"] == expected_amount
+            assert "mock=true" in payload["authorization_url"]
+
+            if plan_id == "TEAM_MONTHLY":
+                verify_resp = client.get(f"/api/payments/verify/{payload['reference']}", cookies=cookies)
+                assert verify_resp.status_code == 200
+                v_data = verify_resp.json()
+                assert v_data["status"] == "SUCCESS"
+                assert v_data["tier"] == "TEAM"
+    finally:
+        settings.PAYSTACK_SECRET_KEY = original_secret
+        db.close()
 
 
 # ============================================================================

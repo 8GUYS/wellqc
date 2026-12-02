@@ -23,11 +23,12 @@ import { WellDetailResponse } from "@/lib/api-types";
 function PricingContent() {
   const searchParams = useSearchParams();
   const targetWellId = searchParams.get("wellId");
+  const licenseRequired = searchParams.get("license") === "required";
 
   const [currency, setCurrency] = useState<"NGN" | "USD">("NGN");
   const [billingCycle, setBillingCycle] = useState<"monthly" | "annually">("monthly");
   const [modalOpen, setModalOpen] = useState(false);
-  const [selectedPlanId, setSelectedPlanId] = useState("PRO_MONTHLY");
+  const [selectedPlanId, setSelectedPlanId] = useState("TEAM_MONTHLY");
   const [targetWellName, setTargetWellName] = useState<string | null>(null);
 
   // Payment History State
@@ -131,6 +132,20 @@ function PricingContent() {
             From independent petrophysicists to multinational E&amp;P operators, automate your LAS log quality control with instant Paystack settlement in Naira or US Dollars.
           </p>
 
+          {/* Active License Required Banner (shown when unlicensed account is redirected) */}
+          {licenseRequired && (
+            <div className="pt-2">
+              <div className="inline-flex items-center space-x-2.5 px-4 py-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/40 text-amber-200 text-xs font-mono shadow-inner">
+                <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>
+                  <strong className="text-white">Active License Required:</strong> Activate a{" "}
+                  <strong>Professional</strong>, <strong>Team Workspace</strong>, or{" "}
+                  <strong>Enterprise</strong> plan below to enter the WellQC+ workstation.
+                </span>
+              </div>
+            </div>
+          )}
+
           {/* Contextual Target Banner if navigated from a specific well */}
           {(targetWellName || targetWellId) && (
             <div className="pt-2">
@@ -204,76 +219,16 @@ function PricingContent() {
 
         {/* Pricing Cards Grid */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 lg:gap-8 items-stretch">
-          {/* Plan 1: Starter / Free */}
-          <div className="rounded-3xl bg-slate-900/70 border border-slate-800 p-6 sm:p-8 flex flex-col justify-between space-y-6 hover:border-slate-700 transition-all shadow-xl">
-            <div className="space-y-4">
-              <div className="space-y-1">
-                <span className="text-xs font-mono font-bold text-slate-400 uppercase tracking-wider block">
-                  Community Tier
-                </span>
-                <h3 className="text-2xl font-black text-white">Starter Free</h3>
-                <p className="text-xs text-slate-400 leading-relaxed font-sans">
-                  Essential wireline validation tools for individual students and academic researchers.
-                </p>
-              </div>
-
-              <div className="pt-2">
-                <div className="text-3xl font-black text-white font-mono">
-                  {currency === "NGN" ? "₦0" : "$0"}
-                </div>
-                <span className="text-xs text-slate-500 font-mono">Free forever</span>
-              </div>
-
-              <ul className="space-y-2.5 text-xs text-slate-300 font-mono pt-4 border-t border-slate-800">
-                <li className="flex items-center space-x-2">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>CWLS LAS 2.0 / 3.0 Header Parsing</span>
-                </li>
-                <li className="flex items-center space-x-2">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>Rule-Based Wireline Quality Audit</span>
-                </li>
-                <li className="flex items-center space-x-2">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>Interactive Multi-Track Wireline Log Viewer</span>
-                </li>
-                <li className="flex items-center space-x-2">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>Installable PWA (Offline Rig Mode for All)</span>
-                </li>
-                <li className="flex items-center space-x-2 text-slate-500">
-                  <span className="w-4 h-4 text-center">—</span>
-                  <span>Automated Despiking &amp; Repair</span>
-                </li>
-                <li className="flex items-center space-x-2 text-slate-500">
-                  <span className="w-4 h-4 text-center">—</span>
-                  <span>Cleaned LAS File Exports</span>
-                </li>
-              </ul>
-            </div>
-
-            <Link
-              href="/upload"
-              className="w-full py-3 rounded-xl border border-slate-700 hover:border-slate-600 bg-slate-800/80 hover:bg-slate-800 text-slate-200 font-mono font-bold text-xs text-center transition-all block shadow-sm"
-            >
-              Get Started Free
-            </Link>
-          </div>
-
-          {/* Plan 2: WellQC Pro (Featured) */}
-          <div className="rounded-3xl bg-gradient-to-b from-slate-900 via-slate-900/90 to-slate-950 border-2 border-cyan-500/80 p-6 sm:p-8 flex flex-col justify-between space-y-6 relative shadow-2xl shadow-cyan-950/40">
-            <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-gradient-to-r from-cyan-500 to-blue-600 text-slate-950 font-black text-[10px] font-mono uppercase tracking-widest shadow-md">
-              Most Popular Subsurface Choice
-            </div>
-
+          {/* Plan 1: WellQC+ Professional (Single Seat) */}
+          <div className="rounded-3xl bg-slate-900/70 border border-slate-800 p-6 sm:p-8 flex flex-col justify-between space-y-6 hover:border-cyan-500/50 transition-all shadow-xl">
             <div className="space-y-4">
               <div className="space-y-1">
                 <span className="text-xs font-mono font-bold text-cyan-400 uppercase tracking-wider block">
-                  Professional Tier
+                  Single Workstation · 1 Seat
                 </span>
-                <h3 className="text-2xl font-black text-white">WellQC Pro</h3>
+                <h3 className="text-2xl font-black text-white">WellQC+ Professional</h3>
                 <p className="text-xs text-slate-400 leading-relaxed font-sans">
-                  Complete petrophysical repair studio for asset consultants, service companies, and operating teams.
+                  Full-power subsurface QA/QC workstation for independent petrophysicists, asset evaluators, and consultants.
                 </p>
               </div>
 
@@ -281,40 +236,38 @@ function PricingContent() {
                 <div className="text-3xl font-black text-white font-mono flex items-baseline space-x-1">
                   <span>
                     {currency === "NGN"
-                      ? billingCycle === "monthly" ? "₦75,000" : "₦750,000"
-                      : billingCycle === "monthly" ? "$49" : "$490"}
+                      ? billingCycle === "monthly" ? "₦225,000" : "₦2,250,000"
+                      : billingCycle === "monthly" ? "$149" : "$1,490"}
                   </span>
                   <span className="text-xs text-slate-400 font-normal">
                     /{billingCycle === "monthly" ? "month" : "year"}
                   </span>
                 </div>
-                <span className="text-xs text-cyan-400 font-mono">Instant Paystack Activation</span>
+                <span className="text-xs text-slate-400 font-mono">
+                  {billingCycle === "annually" ? "2 months free · Instant Paystack activation" : "1 licensed seat · Instant activation"}
+                </span>
               </div>
 
-              <ul className="space-y-2.5 text-xs text-slate-200 font-mono pt-4 border-t border-slate-800">
+              <ul className="space-y-2.5 text-xs text-slate-300 font-mono pt-4 border-t border-slate-800">
                 <li className="flex items-center space-x-2">
                   <Check className="w-4 h-4 text-cyan-400 shrink-0" />
-                  <span>Everything in Starter Free (including PWA)</span>
+                  <span>Unlimited LAS 2.0 / 3.0 Ingestion &amp; Auto-Save</span>
                 </li>
                 <li className="flex items-center space-x-2">
                   <Check className="w-4 h-4 text-cyan-400 shrink-0" />
-                  <span>Interactive Quality Engine Repair Workstation</span>
+                  <span>Interactive 2D API RP 31 &amp; 3D Borehole Engine</span>
                 </li>
                 <li className="flex items-center space-x-2">
                   <Check className="w-4 h-4 text-cyan-400 shrink-0" />
-                  <span>Non-Destructive Despiking &amp; Baseline Drift</span>
+                  <span>Full ML Quality Engine (Spline, KNN, RF, GB)</span>
                 </li>
                 <li className="flex items-center space-x-2">
                   <Check className="w-4 h-4 text-cyan-400 shrink-0" />
-                  <span>Multi-Curve ML Gap Imputation</span>
+                  <span>API RP 66 Standardisation &amp; Custom Aliases</span>
                 </li>
                 <li className="flex items-center space-x-2">
                   <Check className="w-4 h-4 text-cyan-400 shrink-0" />
-                  <span>Uncapped Cleaned CWLS LAS 2.0 Exports</span>
-                </li>
-                <li className="flex items-center space-x-2">
-                  <Check className="w-4 h-4 text-cyan-400 shrink-0" />
-                  <span>NUPRC Form WQC-08-A Digital Certificates</span>
+                  <span>Uncapped Cleaned LAS Exports &amp; NUPRC WQC-08-A</span>
                 </li>
               </ul>
             </div>
@@ -322,10 +275,80 @@ function PricingContent() {
             <button
               type="button"
               onClick={() => handleOpenUpgrade(billingCycle === "monthly" ? "PRO_MONTHLY" : "PRO_ANNUAL")}
+              className="w-full py-3 rounded-xl border border-cyan-500/50 hover:border-cyan-400 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 font-mono font-bold text-xs text-center transition-all shadow-sm cursor-pointer"
+            >
+              Activate Professional License
+            </button>
+          </div>
+
+          {/* Plan 2: WellQC+ Team Workspace (Featured — Most Popular) */}
+          <div className="rounded-3xl bg-gradient-to-b from-slate-900 via-slate-900/90 to-slate-950 border-2 border-cyan-500/80 p-6 sm:p-8 flex flex-col justify-between space-y-6 relative shadow-2xl shadow-cyan-950/40">
+            <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-gradient-to-r from-cyan-500 to-blue-600 text-slate-950 font-black text-[10px] font-mono uppercase tracking-widest shadow-md whitespace-nowrap">
+              Most Popular · Operator Teams
+            </div>
+
+            <div className="space-y-4">
+              <div className="space-y-1">
+                <span className="text-xs font-mono font-bold text-cyan-400 uppercase tracking-wider block">
+                  Shared Company Workspace · Up to 10 Seats
+                </span>
+                <h3 className="text-2xl font-black text-white">Team Workspace</h3>
+                <p className="text-xs text-slate-400 leading-relaxed font-sans">
+                  Unified Single Source of Truth for marginal-field operators, service companies, and subsurface asset teams.
+                </p>
+              </div>
+
+              <div className="pt-2">
+                <div className="text-3xl font-black text-white font-mono flex items-baseline space-x-1">
+                  <span>
+                    {currency === "NGN"
+                      ? billingCycle === "monthly" ? "₦890,000" : "₦8,900,000"
+                      : billingCycle === "monthly" ? "$590" : "$5,900"}
+                  </span>
+                  <span className="text-xs text-slate-400 font-normal">
+                    /{billingCycle === "monthly" ? "month" : "year"}
+                  </span>
+                </div>
+                <span className="text-xs text-cyan-400 font-mono">
+                  Up to 10 seats · Instant Paystack Activation
+                </span>
+              </div>
+
+              <ul className="space-y-2.5 text-xs text-slate-200 font-mono pt-4 border-t border-slate-800">
+                <li className="flex items-center space-x-2">
+                  <Check className="w-4 h-4 text-cyan-400 shrink-0" />
+                  <span>Everything in Professional for up to 10 Seats</span>
+                </li>
+                <li className="flex items-center space-x-2">
+                  <Check className="w-4 h-4 text-cyan-400 shrink-0" />
+                  <span>Shared Company Workspace (Wells &amp; 3D Dossiers)</span>
+                </li>
+                <li className="flex items-center space-x-2">
+                  <Check className="w-4 h-4 text-cyan-400 shrink-0" />
+                  <span>Shared Operator API RP 66 Custom Alias Dictionary</span>
+                </li>
+                <li className="flex items-center space-x-2">
+                  <Check className="w-4 h-4 text-cyan-400 shrink-0" />
+                  <span>ORG_ADMIN Teammate Invites &amp; Seat Controls</span>
+                </li>
+                <li className="flex items-center space-x-2">
+                  <Check className="w-4 h-4 text-cyan-400 shrink-0" />
+                  <span>Multi-Well Offset Correlation &amp; Formation Tops</span>
+                </li>
+                <li className="flex items-center space-x-2">
+                  <Check className="w-4 h-4 text-cyan-400 shrink-0" />
+                  <span>Batch NUPRC Form WQC-08-A Compliance Packs</span>
+                </li>
+              </ul>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => handleOpenUpgrade(billingCycle === "monthly" ? "TEAM_MONTHLY" : "TEAM_ANNUAL")}
               className="w-full py-3.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-mono font-black text-xs text-center transition-all shadow-lg shadow-cyan-500/25 flex items-center justify-center space-x-2 cursor-pointer"
             >
               <Zap className="w-4 h-4 fill-slate-950" />
-              <span>Upgrade to WellQC Pro</span>
+              <span>Activate Team Workspace</span>
             </button>
           </div>
 
@@ -334,23 +357,23 @@ function PricingContent() {
             <div className="space-y-4">
               <div className="space-y-1">
                 <span className="text-xs font-mono font-bold text-slate-400 uppercase tracking-wider block">
-                  Enterprise Tier
+                  Enterprise Tier · Unlimited Seats
                 </span>
                 <h3 className="text-2xl font-black text-white">Enterprise Hub</h3>
                 <p className="text-xs text-slate-400 leading-relaxed font-sans">
-                  Dedicated tenant deployment for upstream E&amp;P operators, national data repositories, and IOCs.
+                  Dedicated multi-basin deployment for IOCs, NOCs, national data repositories (NUPRC/NDR), and large E&amp;Ps.
                 </p>
               </div>
 
               <div className="pt-2">
-                <div className="text-2xl font-black text-white font-mono">Custom Quote</div>
-                <span className="text-xs text-slate-500 font-mono">Billed annually · Dedicated SLA</span>
+                <div className="text-2xl font-black text-white font-mono">Custom Annual License</div>
+                <span className="text-xs text-slate-500 font-mono">Dedicated SLA · Guided Pilot Available</span>
               </div>
 
               <ul className="space-y-2.5 text-xs text-slate-300 font-mono pt-4 border-t border-slate-800">
                 <li className="flex items-center space-x-2">
                   <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>Everything in WellQC Pro</span>
+                  <span>Everything in Team Workspace (Unlimited Seats)</span>
                 </li>
                 <li className="flex items-center space-x-2">
                   <Check className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -358,24 +381,24 @@ function PricingContent() {
                 </li>
                 <li className="flex items-center space-x-2">
                   <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>On-Premises / Private VPC Isolation</span>
+                  <span>Private VPC / Dedicated Neon &amp; R2 Isolation</span>
                 </li>
                 <li className="flex items-center space-x-2">
                   <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>SSO / Active Directory Integration</span>
+                  <span>SAML 2.0 / Azure AD SSO &amp; Custom Regulatory Templates</span>
                 </li>
                 <li className="flex items-center space-x-2">
                   <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>Dedicated Petrophysics Support Engineer</span>
+                  <span>Dedicated Petrophysics SRE &amp; 99.95% SLA</span>
                 </li>
               </ul>
             </div>
 
             <Link
-              href="mailto:contact@wellqc.internal?subject=WellQC%20Enterprise%20Inquiry"
+              href="/#book-demo"
               className="w-full py-3 rounded-xl border border-slate-700 hover:border-slate-600 bg-slate-800/80 hover:bg-slate-800 text-slate-200 font-mono font-bold text-xs text-center transition-all block shadow-sm"
             >
-              Contact Enterprise Sales
+              Book Technical Demo / Request Quote
             </Link>
           </div>
         </div>

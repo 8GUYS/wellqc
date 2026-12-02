@@ -81,19 +81,31 @@ export const NUPRC_11_ANOMALY_CATEGORIES = [
   { code: "MISSING_CORE_CURVE", name: "Missing Fundamental Quad-Combo Evaluation Curves", severity: "WARNING" },
 ];
 
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function generatePrintableHTML(data: AuditCertificateData): string {
-  const certId = data.auditCertificateId || `WQC-NUPRC-CERT-${Math.random().toString(16).substring(2, 10).toUpperCase()}`;
-  const timestamp = data.timestamp ? new Date(data.timestamp).toUTCString() : new Date().toUTCString();
-  const operator = data.operatorName || "WellQC Exploration & Production Licensee";
-  const field = data.fieldName || "Offshore Niger Delta Block";
-  const basin = data.basin || "Niger Delta Basin";
-  const apiNo = data.apiNo || "NUPRC-UWI-NG-2026-9042";
-  const depthUnit = data.depthUnit || "FT";
+  const safeWellName = escapeHtml(data.wellName);
+  const certId = escapeHtml(
+    data.auditCertificateId || `WQC-NUPRC-CERT-${Math.random().toString(16).substring(2, 10).toUpperCase()}`
+  );
+  const timestamp = escapeHtml(data.timestamp ? new Date(data.timestamp).toUTCString() : new Date().toUTCString());
+  const operator = escapeHtml(data.operatorName || "WellQC Exploration & Production Licensee");
+  const field = escapeHtml(data.fieldName || "Offshore Niger Delta Block");
+  const basin = escapeHtml(data.basin || "Niger Delta Basin");
+  const apiNo = escapeHtml(data.apiNo || "NUPRC-UWI-NG-2026-9042");
+  const depthUnit = escapeHtml(data.depthUnit || "FT");
   const startDepth = data.startDepth !== undefined ? data.startDepth.toFixed(2) : "4500.00";
   const stopDepth = data.stopDepth !== undefined ? data.stopDepth.toFixed(2) : "6500.00";
   const completeness = (data.completenessIndex ?? 97.4).toFixed(1);
   const initialScore = data.qualityScore || 82;
-  const initialGrade = data.qualityGrade || "GOOD";
+  const initialGrade = escapeHtml(data.qualityGrade || "GOOD");
   const cleanedScore = data.cleanedScore || Math.min(100, initialScore + 14);
   const cleanedGrade = data.cleanedGrade || "EXCELLENT";
   const petroName = data.petrophysicistName || "Engr. C. Ekwebelam, FNAPE (COMEG Registered)";
@@ -154,14 +166,14 @@ function generatePrintableHTML(data: AuditCertificateData): string {
     .map((a, i) => `
       <tr>
         <td style="padding: 6px 8px; border: 1px solid #cbd5e1; text-align: center; font-size: 11px;">${i + 1}</td>
-        <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-weight: bold; font-size: 11px;">${a.curveMnemonic}</td>
-        <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 11px;">${a.anomalyType.replace(/_/g, " ")}</td>
+        <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-weight: bold; font-size: 11px;">${escapeHtml(a.curveMnemonic)}</td>
+        <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 11px;">${escapeHtml(a.anomalyType.replace(/_/g, " "))}</td>
         <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 11px; text-align: center;">${a.depthStart.toFixed(1)} - ${a.depthEnd.toFixed(1)} ${depthUnit}</td>
         <td style="padding: 6px 8px; border: 1px solid #cbd5e1; text-align: center; font-size: 10px; font-weight: bold; color: ${a.severity === "CRITICAL" ? "#b91c1c" : "#b45309"};">
-          ${a.severity}
+          ${escapeHtml(a.severity)}
         </td>
-        <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 11px;">${a.description}</td>
-        <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 11px; color: #047857;">${a.suggestedCorrection || "Engineering verification"}</td>
+        <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 11px;">${escapeHtml(a.description)}</td>
+        <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 11px; color: #047857;">${escapeHtml(a.suggestedCorrection || "Engineering verification")}</td>
       </tr>
     `)
     .join("");
@@ -170,11 +182,15 @@ function generatePrintableHTML(data: AuditCertificateData): string {
     !data.borehole3dSnapshotUrl && typeof window !== "undefined"
       ? loadBorehole3DSnapshot(data.wellName)
       : null;
-  const resolvedSnapUrl = data.borehole3dSnapshotUrl || storedSnap?.dataUrl || "";
-  const resolvedSnapCaption =
+  const rawSnapUrl = data.borehole3dSnapshotUrl || storedSnap?.dataUrl || "";
+  const resolvedSnapUrl = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(rawSnapUrl)
+    ? rawSnapUrl
+    : "";
+  const resolvedSnapCaption = escapeHtml(
     data.borehole3dSnapshotCaption ||
     storedSnap?.caption ||
-    `High-resolution 3D Borehole Visualization for ${data.wellName}`;
+    `High-resolution 3D Borehole Visualization for ${data.wellName}`
+  );
 
   const snapshotSectionHtml = resolvedSnapUrl
     ? `
@@ -193,7 +209,7 @@ function generatePrintableHTML(data: AuditCertificateData): string {
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>NUPRC Petrophysical Anomaly Audit Certificate - ${data.wellName}</title>
+  <title>NUPRC Petrophysical Anomaly Audit Certificate - ${safeWellName}</title>
   <style>
     @page {
       size: A4 portrait;
@@ -402,7 +418,7 @@ function generatePrintableHTML(data: AuditCertificateData): string {
       <table class="grid-table">
         <tr>
           <td class="label">WELL ASSET NAME:</td>
-          <td class="val"><strong>${data.wellName}</strong></td>
+          <td class="val"><strong>${safeWellName}</strong></td>
           <td class="label">OFFICIAL API / UWI:</td>
           <td class="val">${apiNo}</td>
         </tr>
@@ -900,8 +916,8 @@ export function AuditCertificateModal({
                       <td className="py-2 px-3">
                         <span
                           className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${a.severity === "CRITICAL"
-                              ? "bg-rose-500/20 text-rose-300"
-                              : "bg-amber-500/20 text-amber-300"
+                            ? "bg-rose-500/20 text-rose-300"
+                            : "bg-amber-500/20 text-amber-300"
                             }`}
                         >
                           {a.severity}

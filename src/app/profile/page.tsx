@@ -43,7 +43,7 @@ interface UserProfileData {
 export default function UserProfilePage() {
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
-  const [activeTab, setActiveTab] = useState<"profile" | "workspace" | "compliance" | "security">("profile");
+  const [activeTab, setActiveTab] = useState<"profile" | "workspace" | "compliance">("profile");
 
   const [profile, setProfile] = useState<UserProfileData | null>(null);
 
@@ -398,18 +398,6 @@ export default function UserProfilePage() {
             <Shield className="w-4 h-4" />
             <span>Compliance & NDA</span>
           </button>
-
-          {/* <button
-            onClick={() => setActiveTab("security")}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 ${
-              activeTab === "security"
-                ? "bg-cyan-500/15 text-cyan-300 border border-cyan-500/40 shadow-sm"
-                : "text-slate-400 hover:text-white hover:bg-wellqc-card"
-            }`}
-          >
-            <Key className="w-4 h-4" />
-            <span>Security & API Tokens</span>
-          </button> */}
         </div>
 
         {/* Feedback Alert Banner */}
@@ -767,44 +755,15 @@ export default function UserProfilePage() {
               <div className="p-4 rounded-xl bg-wellqc-panel border border-wellqc-border space-y-3">
                 <h4 className="text-xs font-bold text-white flex items-center space-x-2">
                   <Lock className="w-4 h-4 text-cyan-400" />
-                  <span>Encryption & Storage Security</span>
+                  <span>NUPRC / PIA 2021 Non-Retention &amp; Right-to-Purge</span>
                 </h4>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  Database queries enforce tenant validation (`ownerId`). Raw LAS files are processed in-memory, parsed with zero persistence of unauthorized intermediate files, and protected by SSL/TLS encryption.
+                  WellQC+ operates strictly as a transient petrophysical QC environment under NUPRC NDR Regulations and the Petroleum Industry Act (PIA) 2021. Users and workspace administrators may permanently purge any uploaded well log at any time from Well Assets or the Upload table—immediately erasing all PostgreSQL curve/report records, Cloudflare R2 raw LAS blobs, and local browser caches so unauthorized copies never persist outside NUPRC-approved repositories.
                 </p>
               </div>
             </div>
           </div>
         )}
-
-        {/* Tab 4: Security & API Tokens */}
-        {/* {activeTab === "security" && (
-          <div className="bg-wellqc-card border border-wellqc-border rounded-2xl p-6 shadow-xl space-y-6">
-            <div className="flex items-center justify-between border-b border-wellqc-border pb-4">
-              <div>
-                <h3 className="text-sm font-bold text-white flex items-center space-x-2">
-                  <Key className="w-4 h-4 text-cyan-400" />
-                  <span>Developer API Tokens & Programmatic Ingestion</span>
-                </h3>
-                <p className="text-xs text-wellqc-muted mt-0.5">
-                  Use API keys to authenticate automated script ingestion pipelines or FastAPI microservices.
-                </p>
-              </div>
-            </div>
-
-            <div className="p-4 rounded-xl bg-wellqc-panel border border-wellqc-border space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="font-mono text-xs text-cyan-300 font-bold">wellqc_live_tok_984f10a2b8...</div>
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                  ACTIVE
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">
-                Created for automated LAS ingestion microservice pipeline.
-              </p>
-            </div>
-          </div>
-        )} */}
       </div>
 
       <PaystackUpgradeModal

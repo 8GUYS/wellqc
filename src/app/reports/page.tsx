@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useCallback, useMemo } from "react";
 import { AppShell } from "@/components/layout/app-shell";
+import { useCurrentUser } from "@/components/layout/user-context";
 import Link from "next/link";
 import JSZip from "jszip";
 import {
@@ -69,7 +70,7 @@ interface UploadWorkspaceQueueItem {
   savedWell?: { id?: string };
 }
 
-export default function ReportsPage() {
+function ReportsContent() {
   const [reports, setReports] = useState<AuditReportItem[]>([]);
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
   const [selectedReportIds, setSelectedReportIds] = useState<string[]>([]);
@@ -80,39 +81,14 @@ export default function ReportsPage() {
   const [isBulkExporting, setIsBulkExporting] = useState<boolean>(false);
   const [exportToast, setExportToast] = useState<{ msg: string; ok: boolean } | null>(null);
 
-  // User Profile & License Gatekeeper State
-  const [userProfile, setUserProfile] = useState<{
-    tier: string;
-    role: string;
-  }>({ tier: "FREE", role: "USER" });
+  // User Profile & License Gatekeeper State (shared from AppShell UserContext)
+  const currentUser = useCurrentUser();
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [targetUpgradeWellId, setTargetUpgradeWellId] = useState<string | undefined>(undefined);
 
-  useEffect(() => {
-    let active = true;
-    async function loadUserProfile() {
-      try {
-        const res = await fetch("/api/auth/me", { cache: "no-store" });
-        if (res.ok) {
-          const { user } = await res.json();
-          if (active && user) {
-            setUserProfile({
-              tier: (user.tier || "FREE").toUpperCase(),
-              role: (user.role || "USER").toUpperCase(),
-            });
-          }
-        }
-      } catch { }
-    }
-    loadUserProfile();
-    window.addEventListener("wellqc_user_updated", loadUserProfile);
-    return () => {
-      active = false;
-      window.removeEventListener("wellqc_user_updated", loadUserProfile);
-    };
-  }, []);
-
-  const isFreeTier = userProfile.tier === "FREE" && userProfile.role !== "ADMIN";
+  const userTier = (currentUser?.tier || "FREE").toUpperCase();
+  const userRole = (currentUser?.role || "USER").toUpperCase();
+  const isFreeTier = userTier === "FREE" && userRole !== "ADMIN";
 
   // Compute the currently focused/selected report
   const effectiveSelectedReport: AuditReportItem | undefined = useMemo(() => {
@@ -727,8 +703,7 @@ export default function ReportsPage() {
   };
 
   return (
-    <AppShell>
-      <div className="space-y-6">
+    <div className="space-y-6">
         {/* Header */}
         <header className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-wellqc-panel/60 border border-wellqc-border p-5 rounded-2xl">
           <div className="space-y-1">
@@ -1192,6 +1167,13 @@ export default function ReportsPage() {
           </div>
         )}
       </div>
+  );
+}
+
+export default function ReportsPage() {
+  return (
+    <AppShell>
+      <ReportsContent />
     </AppShell>
   );
 }

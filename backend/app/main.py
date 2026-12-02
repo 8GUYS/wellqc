@@ -343,11 +343,14 @@ class SQLInjectionAndFormSecurityMiddleware(BaseHTTPMiddleware):
 
         response = await call_next(request)
 
-        # 3. Add defense-in-depth security response headers
+        # 3. Add defense-in-depth OWASP security response headers
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-XSS-Protection"] = "1; mode=block"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        if settings.ENVIRONMENT == "production":
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains; preload"
 
         return response
 

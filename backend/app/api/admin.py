@@ -427,9 +427,10 @@ def delete_user(
         db.commit()
     except Exception as e:
         db.rollback()
+        logger.error("Unable to delete user %s: %s", target_user.id, e, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unable to delete user: {str(e)}",
+            detail="Unable to delete user due to an internal database constraint.",
         )
 
     return {"success": True}
@@ -497,9 +498,10 @@ def bulk_delete_users(
         db.commit()
     except Exception as e:
         db.rollback()
+        logger.error("Unable to bulk delete users: %s", e, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unable to delete selected users: {str(e)}",
+            detail="Unable to delete selected users due to an internal database constraint.",
         )
 
     return {

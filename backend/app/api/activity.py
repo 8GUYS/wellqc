@@ -61,4 +61,6 @@ def get_activity(
             ]
         }
     except Exception as e:
-        return {"activities": [], "error": str(e)}
+        import logging
+        logging.getLogger("uvicorn.error").error("Error loading activity logs: %s", e, exc_info=True)
+        return {"activities": [], "error": "Unable to load activity logs right now."}

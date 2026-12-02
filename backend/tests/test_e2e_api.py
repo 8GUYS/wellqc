@@ -110,7 +110,7 @@ def test_wells_api_with_auth():
     assert isinstance(data["wells"], list)
 
 def test_las_precheck_quality_and_analysis():
-    client = TestClient(app)
+    client, _, _ = _get_auth_client()
     resp = client.post(
         "/api/las?action=precheck",
         json={"content": SAMPLE_LAS, "fileName": "test_well.las"},
@@ -126,7 +126,7 @@ def test_las_precheck_quality_and_analysis():
     assert data["overallScore"] > 0
 
 def test_las_diagnose():
-    client = TestClient(app)
+    client, _, _ = _get_auth_client()
     resp = client.post(
         "/api/las/diagnose",
         json={

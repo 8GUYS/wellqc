@@ -253,7 +253,7 @@ def list_wells(
         return result
     except Exception as e:
         logger.error(f"Error listing wells: {e}", exc_info=True)
-        return {"wells": [], "error": f"Database error: {str(e)}"}
+        return {"wells": [], "error": "Unable to load well assets right now. Please try again."}
 
 
 @router.post("", dependencies=[Depends(RateLimitDependency(max_requests=30, window_seconds=60, action="create_well"))])
@@ -811,6 +811,41 @@ def get_well_detail(
     }
 
 
+def _can_delete_well(user: User, well: Well) -> bool:
+    """
+    NUPRC / PIA 2021 Right-to-Purge authorization:
+    - Platform ADMIN may purge any well.
+    - The uploading owner may permanently purge their own well logs at any time.
+    - An ORG_ADMIN may purge wells belonging to their own Company Workspace.
+    """
+    if normalize_role(user.role) == "ADMIN":
+        return True
+    if well.ownerId == user.id:
+        return True
+    user_org = safe_user_org_id(user)
+    if user_org and safe_user_org_role(user) == "ORG_ADMIN":
+        well_org = getattr(well, "organizationId", None)
+        if well_org and well_org == user_org:
+            return True
+    return False
+
+
+def _purge_well_r2_objects(well: Well) -> int:
+    """
+    Hard-purge all raw LAS blobs associated with `well` from Cloudflare R2 object storage
+    so zero copies persist outside NUPRC-approved repositories.
+    """
+    from backend.app.services import r2_storage
+
+    purged = 0
+    for lf in getattr(well, "lasFiles", None) or []:
+        r2_key = getattr(lf, "r2Key", None)
+        if r2_key:
+            if r2_storage.delete_las(r2_key):
+                purged += 1
+    return purged
+
+
 @router.post("/bulk-delete", response_model=BulkDeleteWellsResponse, summary="Bulk Delete Wells")
 @router.delete("/bulk-delete", response_model=BulkDeleteWellsResponse, include_in_schema=False)
 def bulk_delete_wells(
@@ -838,14 +873,9 @@ def bulk_delete_wells(
             detail="No valid well IDs provided for bulk deletion.",
         )
 
-    if normalize_role(current_user.role) != "ADMIN":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access to bulk delete wells is restricted: Only system administrators are authorized to perform bulk deletion of well assets to prevent quota manipulation and preserve compliance audit trails.",
-        )
-
     wells = (
         db.query(Well)
+        .options(selectinload(Well.lasFiles))
         .filter(
             or_(
                 Well.id.in_(clean_ids),
@@ -864,23 +894,33 @@ def bulk_delete_wells(
             "message": "No matching wells found to delete.",
         }
 
+    # Enforce per-well owner / ORG_ADMIN / ADMIN authorization
+    unauthorized = [w for w in wells if not _can_delete_well(current_user, w)]
+    if unauthorized:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You may only delete well logs that you uploaded or that belong to your administered workspace.",
+        )
+
     deleted_ids = []
     deleted_names = []
+    r2_purged_total = 0
 
     for well in wells:
+        r2_purged_total += _purge_well_r2_objects(well)
         deleted_ids.append(well.id)
         deleted_names.append(well.name)
         db.delete(well)
 
     if deleted_ids:
         log = ActivityLog(
-            userName="Well Management",
+            userName=current_user.name or "Well Management",
             userRole=normalize_role(current_user.role),
             userId=current_user.id,
             action="BULK_DELETE_WELLS",
             targetType="WELL",
             targetId=",".join(deleted_ids[:10]),
-            details=f"Bulk deleted {len(deleted_ids)} well asset(s): {', '.join(deleted_names[:5])}{'...' if len(deleted_names) > 5 else ''}",
+            details=f"NUPRC purge: permanently deleted {len(deleted_ids)} well asset(s) ({r2_purged_total} R2 blob(s) purged): {', '.join(deleted_names[:5])}{'...' if len(deleted_names) > 5 else ''}",
         )
         db.add(log)
         db.commit()
@@ -891,7 +931,7 @@ def bulk_delete_wells(
         "success": True,
         "deletedCount": len(deleted_ids),
         "deletedIds": deleted_ids,
-        "message": f"Successfully deleted {len(deleted_ids)} well asset(s).",
+        "message": f"Permanently purged {len(deleted_ids)} well asset(s) from database and object storage.",
     }
 
 
@@ -901,15 +941,10 @@ def delete_well(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if normalize_role(current_user.role) != "ADMIN":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access to delete this well is restricted: Only system administrators are authorized to delete well records to ensure compliance audit trails and prevent quota manipulation.",
-        )
-
     clean_id = (id or "").strip()
     well = (
         db.query(Well)
+        .options(selectinload(Well.lasFiles))
         .filter(
             or_(
                 Well.id == clean_id,
@@ -925,22 +960,33 @@ def delete_well(
             detail=f"Well with ID, API number, or Name '{clean_id}' not found.",
         )
 
+    if not _can_delete_well(current_user, well):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You may only delete well logs that you uploaded or that belong to your administered workspace.",
+        )
+
     well_name = well.name
+    r2_purged = _purge_well_r2_objects(well)
     db.delete(well)
 
-    # Activity log
+    # Metadata-only deletion audit log (zero proprietary curve data retained)
     log = ActivityLog(
-        userName="Well Management",
+        userName=current_user.name or "Well Management",
         userRole=normalize_role(current_user.role),
         userId=current_user.id,
         action="DELETE_WELL",
         targetType="WELL",
         targetId=well.id,
-        details=f"Deleted well asset {well_name} and its uploaded LAS history.",
+        details=f"NUPRC purge: permanently deleted well asset {well_name} ({r2_purged} R2 blob(s) purged).",
     )
     db.add(log)
     db.commit()
 
     invalidate_wells_cache()
 
-    return {"success": True, "message": f"Well {well_name} deleted successfully."}
+    return {
+        "success": True,
+        "r2Purged": r2_purged,
+        "message": f"Well {well_name} and all associated LAS logs permanently purged from active storage.",
+    }

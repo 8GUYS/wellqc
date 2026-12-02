@@ -605,6 +605,25 @@ export default function AdminPanelPage() {
     }
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/admin/purchases", { cache: "no-store" });
+        const result = await safeReadJson<{ summary?: PurchasesSummary; purchases?: PurchaseRecord[] }>(res);
+        if (active && result.ok && result.data) {
+          if (result.data.summary) setPurchasesSummary(result.data.summary);
+          if (Array.isArray(result.data.purchases)) setPurchases(result.data.purchases);
+        }
+      } catch {
+        // ignore transient error
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   function exportPurchasesCSV() {
     if (purchases.length === 0) {
       showToast("No purchase transactions recorded yet to export.", false);
@@ -2043,7 +2062,7 @@ export default function AdminPanelPage() {
                   ₦{(purchasesSummary?.totalProSettledAmountNgn ?? 0).toLocaleString()}
                 </div>
                 <div className="text-[10px] text-slate-400 mt-0.5">
-                  or ${(purchasesSummary?.totalProSettledAmountUsd ?? 0).toLocaleString()} USD
+                  + ${(purchasesSummary?.totalProSettledAmountUsd ?? 0).toLocaleString()} USD settled
                 </div>
               </div>
             </div>

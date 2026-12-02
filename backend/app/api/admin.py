@@ -101,11 +101,13 @@ def list_admin_purchases(
     users_by_id = {u.id: u for u in users}
 
     total_pro_purchases = 0
+    total_team_purchases = 0
     total_enterprise_purchases = 0
     total_pro_settled_amount_ngn = 0
     total_pro_settled_amount_usd = 0
 
-    active_pro_users = sum(1 for u in users if (u.tier or "").upper() == "PRO")
+    active_pro_users = sum(1 for u in users if (u.tier or "").upper() in ("PRO", "TEAM"))
+    active_team_users = sum(1 for u in users if (u.tier or "").upper() == "TEAM")
     active_enterprise_users = sum(1 for u in users if (u.tier or "").upper() == "ENTERPRISE")
     active_free_users = sum(1 for u in users if (u.tier or "").upper() in ("FREE", ""))
 
@@ -116,18 +118,26 @@ def list_admin_purchases(
     for t in transactions:
         user = users_by_id.get(t.userId)
         plan_str = (t.plan or "").upper()
-        is_pro = "PRO" in plan_str or "SINGLE" in plan_str
+        is_team = "TEAM" in plan_str
         is_enterprise = "ENTERPRISE" in plan_str
+        is_pro = "PRO" in plan_str or "SINGLE" in plan_str or is_team
         is_success = (t.status or "").upper() == "SUCCESS"
 
-        if is_pro and is_success:
-            total_pro_purchases += 1
-            if (t.currency or "").upper() == "NGN":
-                total_pro_settled_amount_ngn += t.amount // 100
+        if is_success:
+            settled_major = round((t.amount or 0) / 100, 2)
+            if (t.currency or "NGN").upper() == "NGN":
+                total_pro_settled_amount_ngn += settled_major
             else:
-                total_pro_settled_amount_usd += t.amount // 100
-        elif is_enterprise and is_success:
-            total_enterprise_purchases += 1
+                total_pro_settled_amount_usd += settled_major
+
+            if is_team:
+                total_team_purchases += 1
+                total_pro_purchases += 1
+            elif is_enterprise:
+                total_enterprise_purchases += 1
+                total_pro_purchases += 1
+            else:
+                total_pro_purchases += 1
 
         record_sig = f"{t.reference}|{t.amount}|{t.currency}|{t.status}|{t.createdAt}"
         hash_accumulator.update(record_sig.encode("utf-8"))
@@ -141,6 +151,7 @@ def list_admin_purchases(
             "userDepartment": user.department if user else "Subsurface Analytics",
             "plan": t.plan,
             "isPro": is_pro,
+            "isTeam": is_team,
             "isEnterprise": is_enterprise,
             "amount": t.amount,
             "currency": t.currency or "NGN",
@@ -157,14 +168,16 @@ def list_admin_purchases(
     return {
         "summary": {
             "totalProPurchases": total_pro_purchases,
+            "totalTeamPurchases": total_team_purchases,
             "totalEnterprisePurchases": total_enterprise_purchases,
             "totalPurchases": len([t for t in transactions if (t.status or "").upper() == "SUCCESS"]),
             "totalTransactions": len(transactions),
             "activeProUsers": active_pro_users,
+            "activeTeamUsers": active_team_users,
             "activeEnterpriseUsers": active_enterprise_users,
             "activeFreeUsers": active_free_users,
-            "totalProSettledAmountNgn": total_pro_settled_amount_ngn,
-            "totalProSettledAmountUsd": total_pro_settled_amount_usd,
+            "totalProSettledAmountNgn": round(total_pro_settled_amount_ngn, 2),
+            "totalProSettledAmountUsd": round(total_pro_settled_amount_usd, 2),
             "complianceStatus": compliance_status,
             "licenseAllocationRatio": license_ratio,
             "complianceAuditHash": hash_accumulator.hexdigest(),

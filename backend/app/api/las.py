@@ -11,7 +11,7 @@ from typing import Any, AsyncGenerator, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
-from backend.app.core.database import get_db
+from backend.app.core.database import SessionLocal, get_db, set_rls_context
 from backend.app.core.dependencies import get_current_user, get_current_user_optional
 from backend.app.core.limits import MAX_BATCH_FILES, MAX_LAS_FILE_BYTES, MAX_LAS_FILE_MB
 from backend.app.core.security import normalize_role
@@ -581,11 +581,12 @@ async def submit_batch(
         fname = (item.fileName or "").strip() or "uploaded-well-log.las"
         _enforce_las_file_size(item.content or "", fname)
 
-    job_id = await job_store.create_job(total=len(files), owner_id=current_user.id)
+    job_id = await job_store.create_job(total=len(files), user_id=current_user.id)
 
-    # Fire-and-forget background coroutine — does NOT block the HTTP response
+    # Fire-and-forget background coroutine — opens its own DB session rather than
+    # sharing the request-scoped session that closes once HTTP 202 is returned.
     asyncio.ensure_future(
-        _run_batch(job_id=job_id, files=files, user=current_user, db=db)
+        _run_batch(job_id=job_id, files=files, user_id=current_user.id)
     )
 
     return {"jobId": job_id, "total": len(files)}
@@ -594,13 +595,38 @@ async def submit_batch(
 async def _run_batch(
     job_id: str,
     files: List[BatchItem],
-    user: User,
-    db: Session,
+    user_id: str,
 ) -> None:
     """
     Background coroutine: processes each file sequentially, pushing numbered SSE
     events into the replayable job log, then marks the job finished.
     """
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter(User.id == user_id).first()
+        if not user:
+            await job_store.push_event(job_id, {
+                "type": "file_error",
+                "index": 1,
+                "total": len(files),
+                "fileName": "",
+                "error": "Authenticated user not found.",
+                "limitHit": False,
+            })
+            await job_store.close_job(job_id)
+            return
+        set_rls_context(db, user)
+        await _run_batch_with_session(job_id=job_id, files=files, user=user, db=db)
+    finally:
+        db.close()
+
+
+async def _run_batch_with_session(
+    job_id: str,
+    files: List[BatchItem],
+    user: User,
+    db: Session,
+) -> None:
     total = len(files)
     server_aliases = _get_user_aliases(db, user)
 
@@ -672,7 +698,7 @@ async def _run_batch(
             "qualityGrade": result.get("qualityGrade"),
         })
 
-        # CE2-34: fire las.committed outbound webhook (non-blocking)
+        # CE2-34: fire las.committed outbound webhook (non-blocking, self-contained session)
         asyncio.ensure_future(_fire_event(
             "las.committed",
             {
@@ -683,7 +709,8 @@ async def _run_batch(
                 "overallScore": result.get("overallScore"),
                 "qualityGrade": result.get("qualityGrade"),
             },
-            db,
+            user_id=user.id,
+            is_admin=normalize_role(user.role) == "ADMIN",
         ))
 
     # ── 5. All files processed — mark stream finished (retain for replay) ─
@@ -693,11 +720,12 @@ async def _run_batch(
     })
     await job_store.close_job(job_id)
 
-    # CE2-34: fire las.batch_complete outbound webhook (non-blocking)
+    # CE2-34: fire las.batch_complete outbound webhook (non-blocking, self-contained session)
     asyncio.ensure_future(_fire_event(
         "las.batch_complete",
         {"jobId": job_id, "total": total},
-        db,
+        user_id=user.id,
+        is_admin=normalize_role(user.role) == "ADMIN",
     ))
 
 
@@ -744,9 +772,12 @@ async def stream_job(
     Server-Sent Events stream for a batch ingestion job with full replay & Last-Event-ID support.
     Enforces job ownership (returns 404 to any user other than the creator).
     """
-    job = job_store.get_job(job_id, owner_id=current_user.id)
+    job = job_store.get_job(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found or expired.")
+    job_owner = job.owner_id or job.user_id
+    if job_owner and job_owner != current_user.id and normalize_role(current_user.role) != "ADMIN":
+        raise HTTPException(status_code=403, detail="Access denied to this batch job.")
 
     last_event_header = request.headers.get("last-event-id", "").strip()
     try:

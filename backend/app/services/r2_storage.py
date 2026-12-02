@@ -19,40 +19,45 @@ configured (useful in local dev and CI).
 """
 
 import logging
-import os
-from typing import Optional
+from typing import Optional, Tuple
+
+from backend.app.core.config import settings
 
 logger = logging.getLogger("uvicorn.error")
 
-# ---------------------------------------------------------------------------
-# Configuration — read once at import time
-# ---------------------------------------------------------------------------
-_ACCOUNT_ID = os.getenv("R2_ACCOUNT_ID", "")
-_ACCESS_KEY_ID = os.getenv("R2_ACCESS_KEY_ID", "")
-_SECRET_ACCESS_KEY = os.getenv("R2_SECRET_ACCESS_KEY", "")
-_BUCKET = os.getenv("R2_BUCKET_NAME", "wellqc-las-files")
-
-_R2_ENABLED = all([_ACCOUNT_ID, _ACCESS_KEY_ID, _SECRET_ACCESS_KEY])
-
 _client = None
+_client_creds: Optional[Tuple[str, str, str]] = None
+
+
+def _r2_config() -> Tuple[str, str, str, str]:
+    return (
+        (settings.R2_ACCOUNT_ID or "").strip(),
+        (settings.R2_ACCESS_KEY_ID or "").strip(),
+        (settings.R2_SECRET_ACCESS_KEY or "").strip(),
+        (settings.R2_BUCKET_NAME or "wellqc-las-files").strip(),
+    )
 
 
 def _get_client():
-    """Lazily initialise the boto3 S3 client pointed at Cloudflare R2."""
-    global _client
-    if _client is not None:
-        return _client
-    if not _R2_ENABLED:
+    """Lazily initialise the boto3 S3 client from settings (re-init if creds change)."""
+    global _client, _client_creds
+    account_id, access_key, secret_key, bucket = _r2_config()
+    if not all([account_id, access_key, secret_key]):
+        _client = None
+        _client_creds = None
         return None
+    creds = (account_id, access_key, secret_key)
+    if _client is not None and _client_creds == creds:
+        return _client
     try:
         import boto3  # type: ignore
         from botocore.config import Config  # type: ignore
 
         _client = boto3.client(
             "s3",
-            endpoint_url=f"https://{_ACCOUNT_ID}.r2.cloudflarestorage.com",
-            aws_access_key_id=_ACCESS_KEY_ID,
-            aws_secret_access_key=_SECRET_ACCESS_KEY,
+            endpoint_url=f"https://{account_id}.r2.cloudflarestorage.com",
+            aws_access_key_id=access_key,
+            aws_secret_access_key=secret_key,
             config=Config(
                 signature_version="s3v4",
                 retries={"max_attempts": 3, "mode": "adaptive"},
@@ -61,7 +66,8 @@ def _get_client():
             ),
             region_name="auto",
         )
-        logger.info("R2 storage client initialised (bucket: %s)", _BUCKET)
+        _client_creds = creds
+        logger.info("R2 storage client initialised (bucket: %s)", bucket)
         return _client
     except Exception as exc:
         logger.warning("R2 client init failed — passthrough mode active: %s", exc)
@@ -72,9 +78,14 @@ def _get_client():
 # Public API
 # ---------------------------------------------------------------------------
 
+def get_bucket_name() -> str:
+    """Return the configured Cloudflare R2 bucket name."""
+    return _r2_config()[3]
+
+
 def is_enabled() -> bool:
     """Return True if R2 credentials are configured."""
-    return _R2_ENABLED and _get_client() is not None
+    return _get_client() is not None
 
 
 def upload_las(owner_id: str, las_file_id: str, content: str) -> Optional[str]:
@@ -93,7 +104,7 @@ def upload_las(owner_id: str, las_file_id: str, content: str) -> Optional[str]:
     key = f"las/{owner_id}/{las_file_id}.las"
     try:
         client.put_object(
-            Bucket=_BUCKET,
+            Bucket=_r2_config()[3],
             Key=key,
             Body=content.encode("utf-8"),
             ContentType="text/plain",
@@ -116,7 +127,7 @@ def download_las(r2_key: str) -> Optional[str]:
     if not client:
         return None
     try:
-        response = client.get_object(Bucket=_BUCKET, Key=r2_key)
+        response = client.get_object(Bucket=_r2_config()[3], Key=r2_key)
         return response["Body"].read().decode("utf-8")
     except Exception as exc:
         logger.error("R2 download failed for key %s: %s", r2_key, exc)
@@ -132,7 +143,7 @@ def delete_las(r2_key: str) -> bool:
     if not client:
         return False
     try:
-        client.delete_object(Bucket=_BUCKET, Key=r2_key)
+        client.delete_object(Bucket=_r2_config()[3], Key=r2_key)
         logger.info("R2 delete OK: %s", r2_key)
         return True
     except Exception as exc:
@@ -154,7 +165,7 @@ def generate_presigned_download_url(r2_key: str, expires_in: int = 3600) -> Opti
     try:
         url = client.generate_presigned_url(
             "get_object",
-            Params={"Bucket": _BUCKET, "Key": r2_key},
+            Params={"Bucket": get_bucket_name(), "Key": r2_key},
             ExpiresIn=expires_in,
         )
         return url

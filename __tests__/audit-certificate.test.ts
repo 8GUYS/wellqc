@@ -1,4 +1,5 @@
 import { NUPRC_11_ANOMALY_CATEGORIES, AuditCertificateData } from "@/components/reports/audit-certificate-modal";
+import { computeWellSignature, resolveWellSignature } from "@/lib/crypto-signature";
 
 describe("NUPRC Regulatory Audit Document Specifications", () => {
   it("enforces all 11 standardized NUPRC / PIA anomaly categories", () => {
@@ -67,5 +68,28 @@ describe("NUPRC Regulatory Audit Document Specifications", () => {
     expect(cert.completenessIndex).toBeGreaterThanOrEqual(95.0); // NUPRC Schedule 4 standard
     expect(cert.cleanedScore).toBeGreaterThan(cert.qualityScore);
     expect(cert.actionsApplied?.despiking).toBe(true);
+  });
+
+  it("marks offline fallback seals as (Temporary) and prefers server-signed seals online", () => {
+    const temp = computeWellSignature({ wellName: "Well-Zero", qualityScore: 0 });
+    const eighty = computeWellSignature({ wellName: "Well-Zero", qualityScore: 80 });
+    expect(temp.isServerSigned).toBe(false);
+    expect(temp.sealId).toContain("(Temporary)");
+    expect(temp.algorithm).toContain("(Temporary)");
+    expect(temp.hash).not.toBe(eighty.hash);
+
+    const serverSeal = {
+      hash: "a".repeat(64),
+      shortHash: "aaaaaaaa...aaaaaaaa",
+      sealId: "WQC-NUPRC-WELLZE-AAAAAA",
+      timestamp: "2026-12-01T00:00:00Z",
+      standard: "Petroleum Industry Act (PIA) 2021",
+      algorithm: "HMAC-SHA256 Server-Signed Cryptographic Seal",
+      issuingAuthority: "WellQC",
+      isServerSigned: true,
+    };
+    const resolved = resolveWellSignature({ wellName: "Well-Zero", qualityScore: 0 }, serverSeal);
+    expect(resolved.isServerSigned).toBe(true);
+    expect(resolved.sealId).toBe("WQC-NUPRC-WELLZE-AAAAAA");
   });
 });

@@ -126,9 +126,11 @@ export type LASFileStatus = (typeof LASFileStatus)[keyof typeof LASFileStatus];
 
 export const UploadStatus = {
   READY: "ready",
+  BATCH: "batch",
   SAVING: "saving",
   SAVED: "saved",
   ERROR: "error",
+  LIMIT_HIT: "limit_hit",
   PROCESSING: "processing",
   PENDING: "pending",
 } as const;

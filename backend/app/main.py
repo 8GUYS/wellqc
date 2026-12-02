@@ -217,13 +217,31 @@ async def lifespan(app: FastAPI):
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from backend.app.core.security import detect_sql_injection
+from backend.app.core.limits import (
+    MAX_DEFAULT_JSON_BODY_BYTES,
+    MAX_DEFAULT_JSON_BODY_MB,
+    MAX_LAS_JSON_BODY_BYTES,
+    MAX_LAS_JSON_BODY_MB,
+)
+
+LAS_BODY_ROUTES_PREFIXES = ("/api/las", "/api/qa-engine")
+LAS_CONTENT_SKIP_ROUTES = (
+    "/api/las",
+    "/api/las/analyze",
+    "/api/las/batch",
+    "/api/las/clean",
+    "/api/las/apply-fixes",
+)
+
 
 class SQLInjectionAndFormSecurityMiddleware(BaseHTTPMiddleware):
     """
     Enterprise Web Application Firewall (WAF) & Form Security Middleware.
     - Inspects query parameters and JSON payloads for SQL injection attacks.
+    - Skips raw LAS `content` field on LAS routes (stored/queried via parameterized SQLAlchemy)
+      so legitimate headers like `COMP. O'BRIEN OIL CO` + `#----` dividers are never blocked.
     - Rejects null bytes in payloads.
-    - Limits request body size to mitigate Denial of Service (DoS).
+    - Enforces 25 MB JSON body limit on LAS/QA routes and 10 MB elsewhere (both header & real body).
     - Enforces secure response headers across all HTTP replies.
     """
     async def dispatch(self, request: Request, call_next):
@@ -244,34 +262,62 @@ class SQLInjectionAndFormSecurityMiddleware(BaseHTTPMiddleware):
 
         # 2. Body inspection for JSON requests
         content_type = request.headers.get("content-type", "").lower()
+        req_path = request.url.path.rstrip("/") or "/"
+        is_las_body_route = any(
+            req_path == prefix or req_path.startswith(prefix + "/")
+            for prefix in LAS_BODY_ROUTES_PREFIXES
+        )
+        max_body_bytes = MAX_LAS_JSON_BODY_BYTES if is_las_body_route else MAX_DEFAULT_JSON_BODY_BYTES
+        max_body_mb = MAX_LAS_JSON_BODY_MB if is_las_body_route else MAX_DEFAULT_JSON_BODY_MB
+
         if request.method in ("POST", "PUT", "PATCH") and "application/json" in content_type:
             content_length = request.headers.get("content-length")
-            if content_length and int(content_length) > 10 * 1024 * 1024:
+            if content_length and content_length.isdigit() and int(content_length) > max_body_bytes:
                 return JSONResponse(
                     status_code=413,
-                    content={"detail": "Payload too large. Maximum JSON body is 10MB.", "status": 413},
+                    content={"detail": f"Payload too large. Maximum JSON body is {max_body_mb}MB.", "status": 413},
                 )
 
             body = await request.body()
+            if len(body) > max_body_bytes:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": f"Payload too large. Maximum JSON body is {max_body_mb}MB.", "status": 413},
+                )
+
             if body:
                 # Re-inject body so downstream route handlers can consume it
                 async def receive():
                     return {"type": "http.request", "body": body}
                 request._receive = receive
 
+                skip_las_content_scan = req_path in LAS_CONTENT_SKIP_ROUTES
+
                 try:
                     import json
                     parsed_json = json.loads(body.decode("utf-8"))
-                    # Filter out password fields from tautology checks to allow complex special character passwords
+
+                    # Filter out password fields and raw LAS content on LAS upload routes
                     def scan_safely(obj, path="body"):
                         if isinstance(obj, dict):
                             for k, v in obj.items():
-                                if k.lower() in ("password", "currentpassword", "newpassword"):
+                                k_lower = k.lower()
+                                if k_lower in ("password", "currentpassword", "newpassword"):
                                     # Still disallow null bytes and stacked DDL commands in passwords
                                     if isinstance(v, str) and ("\x00" in v or "; drop " in v.lower()):
                                         return f"Malicious command in {path}.{k}"
                                     continue
+                                if skip_las_content_scan and k_lower in ("content", "rawlascontent"):
+                                    if isinstance(v, str) and "\x00" in v:
+                                        return f"Null byte detected in {path}.{k}"
+                                    continue
                                 t = scan_safely(v, f"{path}.{k}")
+                                if t:
+                                    return t
+                            return None
+                        if isinstance(obj, list):
+                            for idx, item in enumerate(obj):
+                                t = scan_safely(item, f"{path}[{idx}]")
                                 if t:
                                     return t
                             return None

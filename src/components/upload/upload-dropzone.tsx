@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { UploadCloud } from "lucide-react";
+import { UploadCloud, RefreshCw } from "lucide-react";
+import { MAX_LAS_FILE_MB } from "@/lib/las/upload-limits";
 
 interface UploadDropzoneProps {
   onFilesSelected: (files: File[]) => void;
@@ -34,6 +35,10 @@ export function UploadDropzone({
   };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (disabled) {
+      e.target.value = "";
+      return;
+    }
     const files = Array.from(e.target.files || []);
     if (files.length > 0) {
       onFilesSelected(files);
@@ -47,11 +52,13 @@ export function UploadDropzone({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`border-2 border-dashed rounded-2xl p-8 text-center transition-all cursor-pointer ${
-        dragActive
-          ? "border-cyan-400 bg-cyan-500/10 shadow-2xl shadow-cyan-500/20"
-          : "border-wellqc-border hover:border-cyan-500/40 bg-wellqc-panel/40"
-      } ${disabled ? "opacity-50 pointer-events-none" : ""}`}
+      className={`border-2 border-dashed rounded-2xl p-8 text-center transition-all ${
+        disabled
+          ? "border-cyan-500/30 bg-wellqc-panel/30 opacity-60 cursor-not-allowed pointer-events-none"
+          : dragActive
+            ? "border-cyan-400 bg-cyan-500/10 shadow-2xl shadow-cyan-500/20 cursor-pointer"
+            : "border-wellqc-border hover:border-cyan-500/40 bg-wellqc-panel/40 cursor-pointer"
+      }`}
     >
       <input
         type="file"
@@ -62,16 +69,25 @@ export function UploadDropzone({
         id="las-file-input"
         disabled={disabled}
       />
-      <label htmlFor="las-file-input" className="cursor-pointer block space-y-4">
+      <label
+        htmlFor="las-file-input"
+        className={`${disabled ? "cursor-not-allowed" : "cursor-pointer"} block space-y-4`}
+      >
         <div className="w-14 h-14 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center mx-auto text-cyan-400 shadow-inner">
-          <UploadCloud className="w-7 h-7" />
+          {disabled ? (
+            <RefreshCw className="w-7 h-7 animate-spin" />
+          ) : (
+            <UploadCloud className="w-7 h-7" />
+          )}
         </div>
         <div className="space-y-1">
           <span className="text-base font-bold text-white block">
-            Drag and drop raw LAS files here, or click to browse
+            {disabled
+              ? "Upload in progress… You can add more files when it finishes."
+              : "Drag and drop raw LAS files here, or click to browse"}
           </span>
           <p className="text-xs text-wellqc-muted font-mono">
-            Supports LAS 2.0 &amp; 3.0 ASCII well log files (.las, .txt up to 20MB per file)
+            Supports LAS 2.0 &amp; 3.0 ASCII well log files (.las, .txt up to {MAX_LAS_FILE_MB}MB per file)
           </p>
         </div>
         <div className="flex items-center justify-center gap-2 pt-1 flex-wrap">

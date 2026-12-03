@@ -169,6 +169,7 @@ export function Header({
             href="/profile"
             className="flex items-center space-x-2.5 group hover:opacity-95 transition-opacity"
             title="User Profile & Settings"
+            aria-label={`User profile and settings for ${currentUser.name}`}
           >
             <div className="relative">
               {avatarSrc ? (
@@ -182,28 +183,29 @@ export function Header({
                 />
               ) : (
                 <div className="w-7 h-7 rounded-full bg-slate-800 border border-slate-700/80 flex items-center justify-center ring-1 ring-slate-700 group-hover:ring-cyan-400 group-hover:border-cyan-500/40 transition-all shadow-sm">
-                  <User className="w-3.5 h-3.5 text-slate-400 group-hover:text-cyan-300" />
+                  <User className="w-3.5 h-3.5 text-slate-300 group-hover:text-cyan-300" aria-hidden="true" />
                 </div>
               )}
-              <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 ring-1 ring-slate-900" />
+              <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 ring-1 ring-slate-900" aria-hidden="true" />
             </div>
             <div className="hidden sm:block text-left font-mono">
               <div className="text-xs font-semibold text-slate-200 group-hover:text-cyan-300 leading-none">
                 {currentUser.name}
               </div>
-              <div className="text-[9px] text-slate-500 leading-none mt-1">
+              <div className="text-[9px] text-slate-400 leading-none mt-1">
                 {currentUser.department}
               </div>
             </div>
           </Link>
 
           <button
+            type="button"
             onClick={onLogout}
             title="Sign out of workstation"
-            aria-label="Sign out"
-            className="p-1 text-slate-500 hover:text-red-400 hover:bg-slate-800/80 rounded transition-colors"
+            aria-label="Sign out of workstation"
+            className="p-2 text-slate-400 hover:text-red-400 hover:bg-slate-800/80 rounded-lg transition-colors"
           >
-            <LogOut className="w-3.5 h-3.5" />
+            <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
         </div>
       </div>

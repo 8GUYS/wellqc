@@ -682,9 +682,10 @@ def test_email_settings(
         result = send_test_email(target, test_config, db=db, request=request)
         return result
     except Exception as e:
+        logger.error("Failed to send test email: %s", e, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
+            detail="Failed to send test email. Please verify your email provider configuration.",
         )
 
 

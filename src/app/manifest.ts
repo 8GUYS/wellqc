@@ -2,10 +2,12 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
+    id: "/",
     name: "WellQC+ Petrophysical Studio",
     short_name: "WellQC+",
     description: "Enterprise AI-Powered Well Log Quality Assurance & Standardisation Platform",
-    start_url: "/upload",
+    start_url: "/",
+    scope: "/",
     display: "standalone",
     background_color: "#090d16",
     theme_color: "#0071e3",

@@ -86,20 +86,6 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        <link
-          rel="preload"
-          href="/fonts/SFPRODISPLAYREGULAR.woff"
-          as="font"
-          type="font/woff"
-          crossOrigin="anonymous"
-        />
-        <link
-          rel="preload"
-          href="/fonts/SFPRODISPLAYBOLD.woff"
-          as="font"
-          type="font/woff"
-          crossOrigin="anonymous"
-        />
         <script
           id="wellqc-theme-init"
           dangerouslySetInnerHTML={{

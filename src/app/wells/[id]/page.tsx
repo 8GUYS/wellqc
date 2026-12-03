@@ -1,6 +1,7 @@
 "use client";
 
 import { use, useEffect, useState, useMemo } from "react";
+import dynamic from "next/dynamic";
 import { AppShell } from "@/components/layout/app-shell";
 import Link from "next/link";
 import { WellDetailResponse } from "@/lib/api-types";
@@ -27,7 +28,14 @@ import { AuditSummaryCards } from "@/components/upload/audit-summary-cards";
 import { AIInsightsPanel } from "@/components/upload/ai-insights-panel";
 import { AnomaliesListTab } from "@/components/upload/anomalies-list-tab";
 import { HeadersTab } from "@/components/upload/headers-tab";
-import { PaystackUpgradeModal } from "@/components/payments/paystack-upgrade-modal";
+
+const PaystackUpgradeModal = dynamic(
+  () =>
+    import("@/components/payments/paystack-upgrade-modal").then(
+      (mod) => mod.PaystackUpgradeModal
+    ),
+  { ssr: false }
+);
 
 export default function WellDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -487,14 +495,16 @@ export default function WellDetailPage({ params }: { params: Promise<{ id: strin
         )}
       </div>
 
-      {/* Paystack License Upgrade Modal */}
-      <PaystackUpgradeModal
-        isOpen={upgradeModalOpen}
-        onClose={() => setUpgradeModalOpen(false)}
-        defaultPlanId="PRO_MONTHLY"
-        targetWellId={well?.id}
-        reason="Upgrade to WellQC Pro to access automated petrophysical repair, despiking, KNN/Spline null imputation, and certified exports."
-      />
+      {/* Paystack License Upgrade Modal (mounted only when open) */}
+      {upgradeModalOpen && (
+        <PaystackUpgradeModal
+          isOpen={upgradeModalOpen}
+          onClose={() => setUpgradeModalOpen(false)}
+          defaultPlanId="PRO_MONTHLY"
+          targetWellId={well?.id}
+          reason="Upgrade to WellQC Pro to access automated petrophysical repair, despiking, KNN/Spline null imputation, and certified exports."
+        />
+      )}
     </AppShell>
   );
 }

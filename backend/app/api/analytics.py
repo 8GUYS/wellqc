@@ -1,3 +1,4 @@
+import logging
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session, selectinload
@@ -8,6 +9,7 @@ from backend.app.core.security import normalize_role
 from backend.app.core.tenancy import well_access_filter
 from backend.app.models.models import Anomaly, QualityReport, User, Well
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
 
 ANOMALY_COLORS = {
@@ -283,8 +285,9 @@ def get_analytics(
             "availableOperators": available_operators,
         }
     except Exception as e:
+        logger.error("Failed to load analytics: %s", e, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to load analytics: {e}",
+            detail="Failed to load analytics.",
         )
 

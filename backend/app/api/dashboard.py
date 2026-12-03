@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import json
+import logging
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session, selectinload
@@ -17,6 +18,7 @@ from backend.app.models.models import (
     Well,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 
 def _grade_for_score(score: float) -> str:
@@ -361,7 +363,8 @@ def get_dashboard(
             "scopeWells": scope_wells,
         }
     except Exception as e:
+        logger.error("Failed to load dashboard data: %s", e, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to load dashboard data: {e}",
+            detail="Failed to load dashboard data.",
         )

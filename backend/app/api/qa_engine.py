@@ -245,8 +245,8 @@ def _resolve_target_las(
         except Exception as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid ParsedLAS data: {str(exc)}",
-            )
+                detail="Invalid ParsedLAS data payload.",
+            ) from exc
     elif db_well:
         well_name = db_well.name
         if db_well.lasFiles:

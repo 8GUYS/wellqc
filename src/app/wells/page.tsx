@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useMemo, useDeferredValue } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { AppShell } from "@/components/layout/app-shell";
 import { useCurrentUser } from "@/components/layout/user-context";
@@ -27,8 +28,31 @@ import {
   Lock,
   Box,
 } from "lucide-react";
-import { PaystackUpgradeModal } from "@/components/payments/paystack-upgrade-modal";
-import { MultiWell3DPadViewer } from "@/components/well-log/multi-well-3d-pad-viewer";
+const PaystackUpgradeModal = dynamic(
+  () =>
+    import("@/components/payments/paystack-upgrade-modal").then(
+      (mod) => mod.PaystackUpgradeModal
+    ),
+  { ssr: false }
+);
+
+const MultiWell3DPadViewer = dynamic(
+  () =>
+    import("@/components/well-log/multi-well-3d-pad-viewer").then(
+      (mod) => mod.MultiWell3DPadViewer
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="bg-wellqc-panel border border-wellqc-border rounded-2xl px-6 py-5 flex items-center space-x-3 font-mono text-xs text-cyan-300 shadow-2xl">
+          <div className="w-5 h-5 rounded-full border-2 border-cyan-400 border-t-transparent animate-spin" />
+          <span>Loading 3D Multi-Well Pad Engine...</span>
+        </div>
+      </div>
+    ),
+  }
+);
 
 interface PersistedInspectedWell {
   id: string;
@@ -463,8 +487,9 @@ function WellAssetsContent() {
                   onClick={handleClearPersistedWell}
                   className="p-2.5 rounded-xl bg-wellqc-card/60 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 border border-wellqc-border transition-colors"
                   title="Dismiss active well session"
+                  aria-label="Dismiss active well session"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
             </div>
@@ -526,9 +551,10 @@ function WellAssetsContent() {
             <button
               type="button"
               onClick={() => setFeedback(null)}
-              className="text-slate-400 hover:text-white"
+              className="text-slate-400 hover:text-white p-1"
+              aria-label="Dismiss notification"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
         )}
@@ -536,22 +562,25 @@ function WellAssetsContent() {
         {/* Search & Filter Bar */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-wellqc-panel border border-wellqc-border p-3.5 rounded-xl">
           <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              aria-label="Search wells by name, LAS file, API/UWI, operator, or field"
               placeholder="Search by well name, LAS file, API/UWI, operator, or field..."
-              className="w-full bg-wellqc-card border border-wellqc-border rounded-lg pl-9 pr-3 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 font-mono focus:outline-none focus:border-cyan-500"
+              className="w-full bg-wellqc-card border border-wellqc-border rounded-lg pl-9 pr-3 py-1.5 text-xs text-slate-200 placeholder:text-slate-400 font-mono focus:outline-none focus:border-cyan-500"
             />
           </div>
 
           <div className="flex items-center space-x-2 shrink-0 text-xs font-mono">
-            <Filter className="w-3.5 h-3.5 text-slate-400" />
-            <span className="text-slate-400">Quality:</span>
+            <Filter className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+            <label htmlFor="wells-grade-filter" className="text-slate-400">Quality:</label>
             <select
+              id="wells-grade-filter"
               value={gradeFilter}
               onChange={(e) => setGradeFilter(e.target.value)}
+              aria-label="Filter wells by quality grade"
               className="bg-wellqc-card border border-wellqc-border rounded-lg px-2.5 py-1.5 text-xs text-slate-200 font-mono focus:outline-none focus:border-cyan-500"
             >
               <option value="ALL">All Grades</option>
@@ -648,15 +677,17 @@ function WellAssetsContent() {
                       <button
                         type="button"
                         onClick={toggleSelectAll}
-                        className="text-slate-400 hover:text-cyan-400 transition-colors flex items-center justify-center mx-auto cursor-pointer"
+                        className="p-1 text-slate-400 hover:text-cyan-400 transition-colors flex items-center justify-center mx-auto cursor-pointer"
                         title={isAllSelected ? "Deselect all files" : "Select all files in view"}
+                        aria-label={isAllSelected ? "Deselect all wells in view" : "Select all wells in view"}
+                        aria-pressed={isAllSelected}
                       >
                         {isAllSelected ? (
-                          <CheckSquare className="w-4 h-4 text-cyan-400" />
+                          <CheckSquare className="w-4 h-4 text-cyan-400" aria-hidden="true" />
                         ) : isSomeSelected ? (
-                          <MinusSquare className="w-4 h-4 text-cyan-400" />
+                          <MinusSquare className="w-4 h-4 text-cyan-400" aria-hidden="true" />
                         ) : (
-                          <Square className="w-4 h-4 text-slate-500" />
+                          <Square className="w-4 h-4 text-slate-400" aria-hidden="true" />
                         )}
                       </button>
                     </th>
@@ -696,12 +727,14 @@ function WellAssetsContent() {
                           <button
                             type="button"
                             onClick={() => toggleSelectWell(well.id)}
-                            className="text-slate-400 hover:text-cyan-400 transition-colors flex items-center justify-center mx-auto cursor-pointer"
+                            aria-label={isSelected ? `Deselect well ${well.name}` : `Select well ${well.name}`}
+                            aria-pressed={isSelected}
+                            className="p-1 text-slate-400 hover:text-cyan-400 transition-colors flex items-center justify-center mx-auto cursor-pointer"
                           >
                             {isSelected ? (
-                              <CheckSquare className="w-4 h-4 text-cyan-400" />
+                              <CheckSquare className="w-4 h-4 text-cyan-400" aria-hidden="true" />
                             ) : (
-                              <Square className="w-4 h-4 text-slate-600 group-hover:text-slate-400" />
+                              <Square className="w-4 h-4 text-slate-400 group-hover:text-slate-300" aria-hidden="true" />
                             )}
                           </button>
                         </td>
@@ -728,8 +761,8 @@ function WellAssetsContent() {
                               <span className="text-cyan-400 font-semibold truncate max-w-[180px]">
                                 {well.latestLasFileName || `${well.name}.las`}
                               </span>
-                              <span>•</span>
-                              <span className="text-slate-500">{well.apiNo || "No API"}</span>
+                              <span aria-hidden="true">•</span>
+                              <span className="text-slate-400">{well.apiNo || "No API"}</span>
                             </div>
                           </div>
                         </td>
@@ -737,7 +770,7 @@ function WellAssetsContent() {
                         {/* Operator & Field */}
                         <td className="p-3.5 text-slate-300">
                           <div className="truncate max-w-[150px]">{well.operatorName || "Unassigned"}</div>
-                          <div className="text-[11px] text-slate-500 truncate max-w-[150px]">{well.fieldName || "Standard Field"}</div>
+                          <div className="text-[11px] text-slate-400 truncate max-w-[150px]">{well.fieldName || "Standard Field"}</div>
                         </td>
 
                         {/* Depth Interval */}
@@ -745,7 +778,7 @@ function WellAssetsContent() {
                           <div>
                             {well.tdFt ? `TD: ${well.tdFt.toLocaleString()} ${well.depthUnit || "FT"}` : "Interval logged"}
                           </div>
-                          <div className="text-[11px] text-slate-500">
+                          <div className="text-[11px] text-slate-400">
                             {well.depthUnit || "FT"}
                           </div>
                         </td>
@@ -755,7 +788,7 @@ function WellAssetsContent() {
                           <div className="font-semibold text-white">
                             {well.curveCount || 0} Curves
                           </div>
-                          <div className="text-[11px] text-slate-500">
+                          <div className="text-[11px] text-slate-400">
                             {(well.pointCount || 0).toLocaleString()} depth points
                           </div>
                         </td>
@@ -785,10 +818,10 @@ function WellAssetsContent() {
                         {/* Uploaded By */}
                         <td className="p-3.5 text-slate-400 whitespace-nowrap">
                           <div className="flex items-center space-x-1.5 text-xs text-slate-300">
-                            <User className="w-3 h-3 text-slate-500 shrink-0" />
+                            <User className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
                             <span className="truncate max-w-[110px]">{well.uploaderName || "System"}</span>
                           </div>
-                          <div className="text-[10px] text-slate-500">
+                          <div className="text-[10px] text-slate-400">
                             {well.createdAt ? new Date(well.createdAt).toLocaleDateString() : "Recent"}
                           </div>
                         </td>
@@ -844,8 +877,9 @@ function WellAssetsContent() {
                               href={`/standardisation?wellId=${encodeURIComponent(well.id)}`}
                               className="p-1.5 rounded-lg bg-wellqc-card hover:bg-slate-800 text-slate-400 hover:text-white border border-wellqc-border transition-colors"
                               title="Open in Standardisation Engine"
+                              aria-label={`Standardise curves for ${well.name}`}
                             >
-                              <Layers className="w-3.5 h-3.5 text-slate-300" />
+                              <Layers className="w-3.5 h-3.5 text-slate-300" aria-hidden="true" />
                             </Link>
 
                             {/* Delete Single Button (NUPRC Right-to-Purge) */}
@@ -855,8 +889,9 @@ function WellAssetsContent() {
                               disabled={deletingId === well.id}
                               className="p-1.5 rounded-lg bg-wellqc-card hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 border border-wellqc-border hover:border-rose-500/40 transition-colors disabled:opacity-50 cursor-pointer"
                               title="Permanently purge well & LAS files (NUPRC PIA 2021)"
+                              aria-label={`Delete well ${well.name}`}
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
                           </div>
                         </td>
@@ -1014,14 +1049,16 @@ function WellAssetsContent() {
           />
         )}
 
-        {/* Paystack License Upgrade Modal */}
-        <PaystackUpgradeModal
-          isOpen={upgradeModalOpen}
-          onClose={() => setUpgradeModalOpen(false)}
-          defaultPlanId="PRO_MONTHLY"
-          targetWellId={targetUpgradeWellId}
-          reason="Upgrade to WellQC Pro to access automated petrophysical repair, despiking, KNN/Spline null imputation, and certified exports."
-        />
+        {/* Paystack License Upgrade Modal (mounted only when open) */}
+        {upgradeModalOpen && (
+          <PaystackUpgradeModal
+            isOpen={upgradeModalOpen}
+            onClose={() => setUpgradeModalOpen(false)}
+            defaultPlanId="PRO_MONTHLY"
+            targetWellId={targetUpgradeWellId}
+            reason="Upgrade to WellQC Pro to access automated petrophysical repair, despiking, KNN/Spline null imputation, and certified exports."
+          />
+        )}
       </div>
   );
 }

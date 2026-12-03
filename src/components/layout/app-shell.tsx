@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -12,8 +13,12 @@ import {
 } from "lucide-react";
 import { Sidebar } from "@/components/ui/sidebar";
 import { Header } from "@/components/ui/header";
-import { DashboardTour } from "@/components/dashboard/dashboard-tour";
 import { AppUser, UserContext } from "@/components/layout/user-context";
+
+const DashboardTour = dynamic(
+  () => import("@/components/dashboard/dashboard-tour").then((mod) => mod.DashboardTour),
+  { ssr: false }
+);
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -204,7 +209,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </nav>
 
-      <DashboardTour isOpen={isTourOpen} onClose={() => setIsTourOpen(false)} />
+      {isTourOpen && <DashboardTour isOpen={isTourOpen} onClose={() => setIsTourOpen(false)} />}
     </div>
     </UserContext.Provider>
   );

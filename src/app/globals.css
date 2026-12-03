@@ -2,6 +2,22 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+@keyframes hero-progress-scale {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.hero-progress-bar {
+  animation-name: hero-progress-scale;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+  will-change: transform;
+}
+
 /* Apple San Francisco Pro Display Webfont Declarations (100% Offline & High-Performance) */
 @font-face {
   font-family: 'SF Pro Display';

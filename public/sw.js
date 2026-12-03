@@ -1,14 +1,14 @@
 /**
- * WellQC Workstation — Progressive Web App (PWA) Service Worker
+ * WellQC+ Workstation — Progressive Web App (PWA) Service Worker
  *
  * Cache Strategy:
- * - Cache Name: Bumped to wellqc-pwa-v3 to purge legacy stale RSC payloads.
- * - Cache ONLY static immutable assets (fonts, brand images, icons, _next/static).
- * - NEVER cache Next.js React Server Component (RSC) payloads (/_rsc=, headers).
- * - NEVER cache dynamic HTML page data (navigation requests fallback to /offline when offline).
+ * - Cache Name: Bumped to wellqc-pwa-v4 to purge stale caches & activate fixed offline fallback.
+ * - Cache ONLY static immutable assets (fonts, brand images, icons, _next/static) + /offline shell.
+ * - NEVER cache Next.js React Server Component (RSC) payloads (/_rsc=, headers) or /api/* responses.
+ * - Navigation requests use Network-First with reliable /offline + self-contained HTML fallback.
  */
 
-const CACHE_NAME = "wellqc-pwa-v3";
+const CACHE_NAME = "wellqc-pwa-v4";
 
 const PRECACHE_ASSETS = [
   "/offline",
@@ -23,35 +23,63 @@ const PRECACHE_ASSETS = [
   "/brand/wellqc-logo-full-transparent.png",
 ];
 
-// Install: Cache offline fallback and core static assets
+const INLINE_OFFLINE_HTML = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>WellQC+ | Offline</title>
+  <style>
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#090d16;color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;padding:16px}
+    .card{max-width:420px;width:100%;background:#111827;border:1px solid #1e293b;border-radius:16px;padding:28px;text-align:center;box-shadow:0 20px 50px rgba(0,0,0,.45)}
+    h1{font-size:20px;margin:0 0 8px}
+    p{font-size:13px;color:#94a3b8;line-height:1.5;margin:0 0 20px}
+    button{width:100%;padding:12px 16px;border:0;border-radius:12px;background:#06b6d4;color:#020617;font-weight:700;font-size:13px;cursor:pointer}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Workstation Offline</h1>
+    <p>You are currently disconnected from the network. For NUPRC data confidentiality, proprietary well logs are not stored offline. This page will automatically reconnect when internet returns.</p>
+    <button onclick="window.location.reload()">Check Connection</button>
+  </div>
+  <script>window.addEventListener("online",function(){window.location.reload();});</script>
+</body>
+</html>`;
+
+// Install: Cache offline fallback and core static assets independently (one failure won't abort others)
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => {
-        return cache.addAll(PRECACHE_ASSETS).catch((err) => {
-          console.warn("[WellQC SW] Precache partial error (non-fatal):", err);
-        });
-      })
+      .then((cache) =>
+        Promise.allSettled(
+          PRECACHE_ASSETS.map((asset) =>
+            cache.add(asset).catch((err) => {
+              console.warn("[WellQC SW] Skipped precache asset:", asset, err);
+            })
+          )
+        )
+      )
       .then(() => self.skipWaiting())
   );
 });
 
-// Activate: Clean up all legacy cache versions & claim active clients
+// Activate: Clean up all legacy cache versions & claim active clients immediately
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((cacheNames) => {
-        return Promise.all(
+      .then((cacheNames) =>
+        Promise.all(
           cacheNames
             .filter((name) => name !== CACHE_NAME)
             .map((name) => {
               console.log("[WellQC SW] Purging obsolete cache:", name);
               return caches.delete(name);
             })
-        );
-      })
+        )
+      )
       .then(() => self.clients.claim())
   );
 });
@@ -71,14 +99,12 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // 3. Bypass API endpoints — live subsurface telemetry should never be cached by SW
+  // 3. Bypass API endpoints — live subsurface telemetry & health probes must never be cached
   if (url.pathname.startsWith("/api/")) {
     return;
   }
 
   // 4. CRITICAL: Bypass Next.js React Server Component (RSC) payloads & server actions
-  // RSC payloads contain deployment-specific client component IDs. Caching them across
-  // deployments causes React error #130 ("Element type is invalid: expected string... got undefined").
   const isRscRequest =
     url.searchParams.has("_rsc") ||
     url.search.includes("_rsc=") ||
@@ -97,16 +123,15 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // 6. Navigation requests (HTML pages): Network-first with offline fallback ONLY
-  // Do NOT cache page HTML responses in SW cache to prevent serving stale client references.
+  // 6. Navigation requests (HTML pages): Network-first with reliable offline fallback
   if (request.mode === "navigate") {
     event.respondWith(
       fetch(request).catch(async () => {
-        const offlinePage = await caches.match("/offline");
+        const offlinePage = await caches.match("/offline", { ignoreSearch: true });
         if (offlinePage) return offlinePage;
-        return new Response("Offline - WellQC Workstation requires an active connection.", {
+        return new Response(INLINE_OFFLINE_HTML, {
           status: 503,
-          headers: { "Content-Type": "text/html" },
+          headers: { "Content-Type": "text/html; charset=utf-8" },
         });
       })
     );
@@ -133,13 +158,11 @@ self.addEventListener("fetch", (event) => {
             }
             return response;
           })
-          .catch(() => cached);
+          .catch(() => new Response("", { status: 504, statusText: "Offline" }));
       })
     );
     return;
   }
-
-  // 8. Default: Allow all other dynamic requests to pass through to the network without caching
 });
 
 // Message listener (for skipWaiting updates)

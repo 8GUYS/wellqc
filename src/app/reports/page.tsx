@@ -1,10 +1,10 @@
 "use client";
 
 import React, { useEffect, useState, useCallback, useMemo } from "react";
+import dynamic from "next/dynamic";
 import { AppShell } from "@/components/layout/app-shell";
 import { useCurrentUser } from "@/components/layout/user-context";
 import Link from "next/link";
-import JSZip from "jszip";
 import {
   FileSpreadsheet,
   Download,
@@ -27,7 +27,13 @@ import {
 import { WellDetailResponse } from "@/lib/api-types";
 import { CryptographicBadge } from "@/components/reports/cryptographic-badge";
 import { resolveWellSignature, WellSignatureMeta } from "@/lib/crypto-signature";
-import { PaystackUpgradeModal } from "@/components/payments/paystack-upgrade-modal";
+const PaystackUpgradeModal = dynamic(
+  () =>
+    import("@/components/payments/paystack-upgrade-modal").then(
+      (mod) => mod.PaystackUpgradeModal
+    ),
+  { ssr: false }
+);
 
 interface AuditReportItem {
   id: string;
@@ -596,6 +602,7 @@ function ReportsContent() {
     }
     setIsBulkExporting(true);
     try {
+      const { default: JSZip } = await import("jszip");
       const zip = new JSZip();
       const targetReports = reports.filter((r) => selectedReportIds.includes(r.id));
       const manifestList = [];
@@ -1145,13 +1152,15 @@ function ReportsContent() {
           }}
         />
 
-        {/* Paystack License Upgrade Gatekeeper */}
-        <PaystackUpgradeModal
-          isOpen={upgradeModalOpen}
-          onClose={() => setUpgradeModalOpen(false)}
-          defaultPlanId="PRO_MONTHLY"
-          targetWellId={targetUpgradeWellId}
-        />
+        {/* Paystack License Upgrade Gatekeeper (mounted only when open) */}
+        {upgradeModalOpen && (
+          <PaystackUpgradeModal
+            isOpen={upgradeModalOpen}
+            onClose={() => setUpgradeModalOpen(false)}
+            defaultPlanId="PRO_MONTHLY"
+            targetWellId={targetUpgradeWellId}
+          />
+        )}
 
         {/* Toast Notification */}
         {exportToast && (

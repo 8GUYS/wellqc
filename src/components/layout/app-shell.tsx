@@ -150,6 +150,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <UserContext.Provider value={currentUser}>
     <div className="flex min-h-screen bg-wellqc-dark text-wellqc-text">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-xl focus:bg-cyan-500 focus:text-slate-950 focus:font-mono focus:text-xs focus:font-bold focus:shadow-2xl"
+      >
+        Skip to main content
+      </a>
       <Sidebar
         currentRole={currentRole}
         mobileOpen={mobileNavOpen}
@@ -163,7 +169,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           onLogout={handleLogout}
           onToggleMobileNav={() => setMobileNavOpen((prev) => !prev)}
         />
-        <main className="flex-1 p-3 sm:p-4 md:p-5 pb-20 md:pb-5 bg-wellqc-dark">
+        <main id="main-content" className="flex-1 p-3 sm:p-4 md:p-5 pb-20 md:pb-5 bg-wellqc-dark">
           {children}
         </main>
       </div>

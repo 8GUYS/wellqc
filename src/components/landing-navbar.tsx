@@ -36,12 +36,12 @@ export function LandingNavbar() {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between">
           {/* Brand Logo */}
-          <Link href="#home" className="flex items-center group">
+          <Link href="#home" aria-label="WellQC+ Home" className="flex items-center group">
             <WellQCLogo iconSize={32} showTagline={true} />
           </Link>
 
           {/* Desktop Navigation */}
-          <nav className="hidden md:flex items-center gap-8">
+          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-8">
             {navLinks.map((link) => (
               <Link
                 key={link.name}
@@ -69,11 +69,13 @@ export function LandingNavbar() {
           <div className="md:hidden flex items-center gap-2">
             <ThemeSwitcher iconOnly />
             <button
+              type="button"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
               className="p-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg focus:outline-none"
               aria-label="Toggle menu"
+              aria-expanded={mobileMenuOpen}
             >
-              {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
+              {mobileMenuOpen ? <X className="w-6 h-6" aria-hidden="true" /> : <Menu className="w-6 h-6" aria-hidden="true" />}
             </button>
           </div>
         </div>
@@ -81,7 +83,7 @@ export function LandingNavbar() {
 
       {/* Mobile Menu Dropdown */}
       {mobileMenuOpen && (
-        <div className="md:hidden bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border-b border-slate-200 dark:border-slate-800 px-4 pt-4 pb-6 mt-3 space-y-4 shadow-xl">
+        <nav aria-label="Mobile navigation" className="md:hidden bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border-b border-slate-200 dark:border-slate-800 px-4 pt-4 pb-6 mt-3 space-y-4 shadow-xl">
           <div className="flex flex-col space-y-3">
             {navLinks.map((link) => (
               <Link
@@ -103,7 +105,7 @@ export function LandingNavbar() {
               Book a Technical Demo
             </Link>
           </div>
-        </div>
+        </nav>
       )}
     </header>
   );

@@ -21,8 +21,14 @@ const LandingFooter = dynamic(
 export default function LandingPage() {
   return (
     <div className="min-h-screen bg-wellqc-dark text-wellqc-text font-sans selection:bg-emerald-500 selection:text-slate-950 transition-colors duration-200">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:px-4 focus:py-2 focus:rounded-xl focus:bg-emerald-500 focus:text-slate-950 focus:font-mono focus:text-xs focus:font-bold focus:shadow-2xl"
+      >
+        Skip to main content
+      </a>
       <LandingNavbar />
-      <main>
+      <main id="main-content">
         <HeroSection />
         <AboutSection />
         <ServicesSection />

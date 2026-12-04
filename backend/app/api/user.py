@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import logging
 import re
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -17,8 +18,10 @@ from backend.app.core.security import (
 )
 from backend.app.core.rate_limit import RateLimitDependency
 from backend.app.core.config import settings
-from backend.app.models.models import ActivityLog, User
+from backend.app.models.models import ActivityLog, CustomAlias, LASFile, User, Well
+from backend.app.services.r2_storage import delete_las
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/user", tags=["user"])
 
 class UpdateProfileRequest(BaseModel):
@@ -189,4 +192,161 @@ def update_profile(
     return {
         "user": user_dict,
         "message": "Profile updated successfully.",
+    }
+
+
+class DeleteAccountRequest(BaseModel):
+    confirmation: str = Field(..., min_length=1, max_length=32)
+
+
+@router.get(
+    "/data-export",
+    dependencies=[Depends(RateLimitDependency(max_requests=10, window_seconds=300, action="data_export"))],
+)
+def export_my_data(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    NDPA 2023 / GDPR Article 20 (Right to Data Portability):
+    Exports a machine-readable JSON archive of the authenticated user's profile,
+    owned well metadata, custom mnemonic aliases, and activity logs.
+    """
+    owned_wells = (
+        db.query(Well)
+        .filter(Well.ownerId == current_user.id)
+        .order_by(desc(Well.createdAt))
+        .all()
+    )
+    aliases = (
+        db.query(CustomAlias)
+        .filter(CustomAlias.userId == current_user.id)
+        .all()
+    )
+    logs = (
+        db.query(ActivityLog)
+        .filter(ActivityLog.userId == current_user.id)
+        .order_by(desc(ActivityLog.createdAt))
+        .limit(500)
+        .all()
+    )
+
+    return {
+        "exportedAt": datetime.now(timezone.utc).isoformat(),
+        "complianceStandards": ["NDPA 2023", "GDPR Art. 20", "ISO/IEC 27701"],
+        "profile": {
+            "id": current_user.id,
+            "name": current_user.name,
+            "email": current_user.email,
+            "role": normalize_role(current_user.role),
+            "department": current_user.department or "",
+            "tier": current_user.tier or "FREE",
+            "ndaAcceptedAt": current_user.ndaAcceptedAt.isoformat() if current_user.ndaAcceptedAt else None,
+            "createdAt": current_user.createdAt.isoformat() if current_user.createdAt else None,
+        },
+        "wells": [
+            {
+                "id": w.id,
+                "name": w.name,
+                "apiNo": w.apiNo,
+                "operatorName": w.operatorName,
+                "fieldName": w.fieldName,
+                "basin": w.basin,
+                "country": w.country,
+                "createdAt": w.createdAt.isoformat() if w.createdAt else None,
+            }
+            for w in owned_wells
+        ],
+        "customAliases": [
+            {
+                "id": a.id,
+                "standardMnemonic": a.standardMnemonic,
+                "alias": a.alias,
+                "addedAt": a.addedAt.isoformat() if a.addedAt else None,
+            }
+            for a in aliases
+        ],
+        "activityLogs": [
+            {
+                "id": l.id,
+                "action": l.action,
+                "details": l.details,
+                "createdAt": l.createdAt.isoformat() if l.createdAt else None,
+            }
+            for l in logs
+        ],
+    }
+
+
+@router.delete(
+    "/account",
+    dependencies=[Depends(RateLimitDependency(max_requests=5, window_seconds=300, action="delete_account"))],
+)
+def delete_my_account(
+    req: DeleteAccountRequest,
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    NDPA 2023 / GDPR Article 17 (Right to Erasure) & NUPRC PIA 2021:
+    Permanently deletes the authenticated user's account, owned wells, R2 LAS blobs,
+    custom aliases, and activity logs.
+    """
+    if req.confirmation.strip().upper() != "DELETE":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please type DELETE to confirm permanent account erasure.",
+        )
+
+    if normalize_role(current_user.role) == "ADMIN":
+        admin_count = db.query(User).filter(User.role == "ADMIN").count()
+        if admin_count <= 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot delete the only remaining Administrator account. Promote another administrator first.",
+            )
+
+    try:
+        owned_wells = db.query(Well).filter(Well.ownerId == current_user.id).all()
+        purged_r2 = 0
+        for well in owned_wells:
+            las_files = db.query(LASFile).filter(LASFile.wellId == well.id).all()
+            for lf in las_files:
+                r2_key = getattr(lf, "r2Key", None)
+                if r2_key:
+                    try:
+                        if delete_las(r2_key):
+                            purged_r2 += 1
+                    except Exception as r2_err:
+                        logger.warning("R2 purge skipped for %s: %s", r2_key, r2_err)
+            db.delete(well)
+
+        db.query(CustomAlias).filter(CustomAlias.userId == current_user.id).delete(synchronize_session=False)
+        db.query(ActivityLog).filter(ActivityLog.userId == current_user.id).delete(synchronize_session=False)
+        db.delete(current_user)
+        db.commit()
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        logger.error("Failed to erase user account %s: %s", current_user.id, e, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to permanently delete account. Please contact support.",
+        )
+
+    response.delete_cookie(
+        key=settings.SESSION_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=settings.ENVIRONMENT == "production",
+    )
+
+    return {
+        "success": True,
+        "deletedWells": len(owned_wells),
+        "purgedR2Objects": purged_r2,
+        "message": "Your account and all associated subsurface well logs have been permanently erased.",
     }

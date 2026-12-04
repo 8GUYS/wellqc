@@ -145,3 +145,60 @@ def test_sqli_payload_blocked_on_login(client):
         json={"email": "admin' OR '1'='1' --", "password": "test"},
     )
     assert res.status_code == 400
+
+
+def test_ndpa_data_export_and_account_erasure(client):
+    # 1. Anonymous requests must be rejected with 401
+    client.cookies.clear()
+    assert client.get("/api/user/data-export").status_code == 401
+    assert client.request("DELETE", "/api/user/account", json={"confirmation": "DELETE"}).status_code == 401
+
+    # 2. Create a disposable user to test export & self-erasure
+    db = TestingSessionLocal()
+    try:
+        uid = str(uuid.uuid4())
+        user = User(
+            id=uid,
+            email=f"ndpa-{uid[:8]}@wellqc.test",
+            name="NDPA Test User",
+            passwordHash=hash_password("StrongPass!123"),
+            tier="PRO",
+            role="USER",
+            isEmailVerified=True,
+        )
+        db.add(user)
+        db.commit()
+        token = create_session_token(
+            {
+                "id": user.id,
+                "email": user.email,
+                "name": user.name,
+                "role": user.role,
+                "tier": user.tier,
+            }
+        )
+        cookies = {settings.SESSION_COOKIE_NAME: token}
+    finally:
+        db.close()
+
+    # 3. Data export returns structured NDPA/GDPR JSON
+    exp_res = client.get("/api/user/data-export", cookies=cookies)
+    assert exp_res.status_code == 200
+    exp_data = exp_res.json()
+    assert "NDPA 2023" in exp_data["complianceStandards"]
+    assert exp_data["profile"]["email"].startswith("ndpa-")
+    assert isinstance(exp_data["wells"], list)
+    assert isinstance(exp_data["customAliases"], list)
+
+    # 4. Account deletion rejects wrong confirmation
+    bad_del = client.request("DELETE", "/api/user/account", json={"confirmation": "nope"}, cookies=cookies)
+    assert bad_del.status_code == 400
+
+    # 5. Account deletion succeeds with "DELETE" and erases user from DB
+    ok_del = client.request("DELETE", "/api/user/account", json={"confirmation": "DELETE"}, cookies=cookies)
+    assert ok_del.status_code == 200
+    assert ok_del.json()["success"] is True
+
+    # 6. Deleted user can no longer access protected endpoints
+    post_del = client.get("/api/user/data-export", cookies=cookies)
+    assert post_del.status_code == 401

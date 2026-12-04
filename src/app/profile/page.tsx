@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AppShell } from "@/components/layout/app-shell";
 import { CompanyWorkspaceCard } from "@/components/workspace/company-workspace-card";
 import { PaystackUpgradeModal } from "@/components/payments/paystack-upgrade-modal";
+import { DataRightsCard } from "@/components/profile/data-rights-card";
 import {
   User,
   Mail,
@@ -761,6 +762,8 @@ export default function UserProfilePage() {
                   WellQC+ operates strictly as a transient petrophysical QC environment under NUPRC NDR Regulations and the Petroleum Industry Act (PIA) 2021. Users and workspace administrators may permanently purge any uploaded well log at any time from Well Assets or the Upload table—immediately erasing all PostgreSQL curve/report records, Cloudflare R2 raw LAS blobs, and local browser caches so unauthorized copies never persist outside NUPRC-approved repositories.
                 </p>
               </div>
+
+              <DataRightsCard />
             </div>
           </div>
         )}

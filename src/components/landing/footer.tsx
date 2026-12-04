@@ -19,15 +19,24 @@ export function LandingFooter() {
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-4 text-slate-500">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-4 text-slate-500 dark:text-slate-400">
             <p>&copy; {new Date().getFullYear()} WellQCPlus Subsurface Analytics Inc. All rights reserved.</p>
-            <p className="flex items-center gap-4">
-              <span>Privacy Policy</span>
-              <span>&bull;</span>
-              <span>Terms of Service</span>
-              <span>&bull;</span>
-              <span>Data Protection Agreement</span>
-            </p>
+            <nav aria-label="Legal links" className="flex items-center gap-4">
+              <Link href="/privacy" className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">
+                Privacy Policy
+              </Link>
+              <span aria-hidden="true">&bull;</span>
+              <Link href="/terms" className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">
+                Terms of Service
+              </Link>
+              <span aria-hidden="true">&bull;</span>
+              <a
+                href="/.well-known/security.txt"
+                className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
+              >
+                Security Disclosure
+              </a>
+            </nav>
           </div>
         </ScrollReveal>
       </div>

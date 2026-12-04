@@ -3,7 +3,7 @@ import type { NextRequest } from "next/server";
 
 const authFormPaths = ["/login", "/register", "/forgot-password", "/reset-password"];
 const publicVerificationPaths = ["/verify-email", "/verify-email-pending"];
-const publicGeneralPaths = ["/", "/pricing", "/offline", "/manifest.json", "/manifest.webmanifest"];
+const publicGeneralPaths = ["/", "/pricing", "/privacy", "/terms", "/offline", "/manifest.json", "/manifest.webmanifest"];
 
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;

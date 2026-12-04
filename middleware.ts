@@ -9,15 +9,20 @@ export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const hasSession = Boolean(request.cookies.get("wellqc_session")?.value);
 
-  // Static assets, public brand media, PWA files, fonts, and team photos must always bypass auth middleware
+  // Static assets, public brand media, PWA files, crawler/agent metadata, fonts, and team photos must always bypass auth middleware
   if (
     pathname.startsWith("/brand/") ||
     pathname.startsWith("/team/") ||
     pathname.startsWith("/fonts/") ||
+    pathname.startsWith("/.well-known/") ||
     pathname === "/sw.js" ||
+    pathname === "/robots.txt" ||
+    pathname === "/sitemap.xml" ||
+    pathname === "/llms.txt" ||
+    pathname === "/ai-catalog.json" ||
     pathname === "/manifest.json" ||
     pathname === "/manifest.webmanifest" ||
-    /\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|webmanifest|woff|woff2|mp4|webm|ogg|mov|m4v)$/i.test(pathname)
+    /\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|webmanifest|woff|woff2|mp4|webm|ogg|mov|m4v|txt|xml)$/i.test(pathname)
   ) {
     return NextResponse.next();
   }
@@ -42,6 +47,6 @@ export function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!api|_next/static|_next/image|brand/|favicon.ico|sw.js|manifest.json|manifest.webmanifest|.*\\.(?:svg|png|jpg|jpeg|gif|webp|woff|woff2|mp4|webm|ogg|mov|m4v)$).*)",
+    "/((?!api|_next/static|_next/image|brand/|\\.well-known/|favicon.ico|sw.js|robots.txt|sitemap.xml|llms.txt|ai-catalog.json|manifest.json|manifest.webmanifest|.*\\.(?:svg|png|jpg|jpeg|gif|webp|woff|woff2|mp4|webm|ogg|mov|m4v|txt|xml)$).*)",
   ],
 };

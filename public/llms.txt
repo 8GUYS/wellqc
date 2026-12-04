@@ -1,0 +1,11 @@
+# WellQC+
+
+> WellQC+ is an AI-powered petrophysical well log quality assurance, curve standardisation, and NUPRC compliance platform for upstream oil & gas operators and subsurface engineering teams.
+
+## Core Capabilities
+- [Home & Platform Overview](/): Interactive 3D borehole viewer, calibrated multi-track wireline viewer, automated LAS 2.0/3.0 validation, API RP 66 curve standardisation, and NUPRC Form WQC-08-A audit certificates.
+- [Licensing & Pricing](/pricing): Self-service Pro, Team, and Enterprise workspace licensing tiers.
+
+## Security & Regulatory Compliance
+- NUPRC & Petroleum Industry Act (PIA) 2021 compliant transient processing with owner-controlled permanent data purge.
+- Multi-tenant company workspaces with strict row-level isolation.

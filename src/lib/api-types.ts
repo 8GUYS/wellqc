@@ -55,7 +55,9 @@ export interface WellListItem {
   qualityGrade: string;
   latestLasFileName: string | null;
   latestLasFileId: string | null;
+  latestLasFileCreatedAt?: string | null;
   latestReportId: string | null;
+  fileCount?: number;
   curveCount: number;
   pointCount: number;
   anomalyCount: number;
@@ -63,7 +65,9 @@ export interface WellListItem {
   ownerId?: string | null;
   uploaderName?: string | null;
   uploaderEmail?: string | null;
-  latestLasFileCreatedAt?: string | null;
+  latestUploaderName?: string | null;
+  latestUploadedAt?: string | null;
+  canDelete?: boolean;
   signature?: {
     hash: string;
     shortHash: string;
@@ -152,6 +156,14 @@ export interface DashboardSummary {
   scopeWells?: DashboardScopeWell[];
 }
 
+export interface WellDetailCurveInfo {
+  mnemonic: string;
+  standardMnemonic: string;
+  unit: string;
+  description: string;
+  label: string;
+}
+
 export interface WellDetailResponse {
   well: WellListItem;
   aiSummary: string;
@@ -160,6 +172,20 @@ export interface WellDetailResponse {
     depth: number[];
     curves: Record<string, number[]>;
   };
+  curveInfo?: WellDetailCurveInfo[];
+  nullValue?: number | null;
+  nullIntervals?: Record<string, Array<{ depthStart: number; depthEnd: number; count: number }>>;
+  sampleCount?: number;
+  startDepth?: number;
+  stopDepth?: number;
+  stepDepth?: number | null;
+  depthUnit?: string;
+  headerSections?: {
+    wellLines: Array<{ mnemonic: string; unit: string; value: string; description: string }>;
+    curveLines: Array<{ mnemonic: string; unit: string; value: string; description: string }>;
+    wellMeta?: Record<string, string>;
+  };
+  missingStandardCurves?: string[];
   anomalies: Array<{
     curveMnemonic: string;
     depthStart: number;

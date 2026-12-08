@@ -256,7 +256,7 @@ def handle_las(
             "step": parsed.wellInfo.step,
             "depthUnit": parsed.wellInfo.depthUnit,
             "totalPoints": parsed.totalPoints,
-            "curveCount": len(parsed.curves) + (1 if parsed.depthCurve else 0),
+            "curveCount": len(parsed.curves),
             "warnings": parsed.warnings,
             "overallScore": qa.overallScore,
             "qualityGrade": qa.qualityGrade,
@@ -296,6 +296,7 @@ def handle_las(
         raw_file_name=file_name,
         content=content,
         server_aliases=server_aliases,
+        merge_mode=req.mergeMode,
     )
 
 
@@ -817,6 +818,7 @@ def _ingest_one(
         raw_file_name=file_name,
         content=content,
         server_aliases=server_aliases,
+        merge_mode="add",
     )
 
 

@@ -14,6 +14,7 @@ import {
 import { Sidebar } from "@/components/ui/sidebar";
 import { Header } from "@/components/ui/header";
 import { AppUser, UserContext } from "@/components/layout/user-context";
+import { clearUserLocalData, resetMeCache } from "@/lib/user-local-data";
 
 const DashboardTour = dynamic(
   () => import("@/components/dashboard/dashboard-tour").then((mod) => mod.DashboardTour),
@@ -65,12 +66,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           return;
         }
 
-        // Multi-tenant isolation: if a different account is active, clear local workspaces
+        // Multi-tenant isolation: if a different account is active, clear all per-user browser storage
         try {
           const lastUserId = localStorage.getItem("wellqc_active_user_id");
           if (lastUserId && lastUserId !== user.id) {
-            localStorage.removeItem("wellqc_upload_workspace");
-            localStorage.removeItem("wellqc_latest_committed_well");
+            clearUserLocalData({ keepActiveUserId: true });
           }
           localStorage.setItem("wellqc_active_user_id", user.id);
         } catch { }
@@ -134,11 +134,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   const handleLogout = async () => {
-    try {
-      localStorage.removeItem("wellqc_upload_workspace");
-      localStorage.removeItem("wellqc_latest_committed_well");
-      localStorage.removeItem("wellqc_active_user_id");
-    } catch { }
+    clearUserLocalData();
+    resetMeCache();
     await fetch("/api/auth/logout", { method: "POST" });
     router.replace("/");
     router.refresh();

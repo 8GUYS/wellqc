@@ -21,11 +21,11 @@ function walkFiles(dir: string): string[] {
 // introduce another duplicate `fetch("/api/auth/me")` call.
 const ALLOWED_AUTH_ME_CALLERS = new Set([
   "src/components/layout/app-shell.tsx",
+  "src/lib/user-local-data.ts",
   // Frozen legacy files — shrink this set over time, never add to it:
   "src/app/activity/page.tsx",
   "src/app/admin/page.tsx",
   "src/app/qa-engine/page.tsx",
-  "src/app/wells/[id]/page.tsx",
   "src/components/upload/upload-dropzone.tsx",
   "src/components/well-log/log-data-table.tsx",
 ]);

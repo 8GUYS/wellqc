@@ -45,9 +45,10 @@ export function AuditSummaryCards({
         <div className="p-3.5 rounded-xl bg-wellqc-card border border-wellqc-border font-mono">
           <span className="text-[10px] text-wellqc-muted uppercase block">Overall Quality Status</span>
           <div className={`text-xl font-black mt-0.5 ${
-            qaResult.overallScore >= 80 ? "text-emerald-400" :
-            qaResult.overallScore >= 60 ? "text-cyan-400" :
-            qaResult.overallScore >= 40 ? "text-amber-400" : "text-rose-400"
+            qaResult.qualityGrade === "EXCELLENT" ? "text-emerald-400" :
+            qaResult.qualityGrade === "GOOD" ? "text-cyan-400" :
+            qaResult.qualityGrade === "POOR" ? "text-amber-400" :
+            qaResult.qualityGrade === "CRITICAL" ? "text-rose-400" : "text-slate-300"
           }`}>
             {qaResult.qualityGrade}
           </div>

@@ -7,6 +7,7 @@ class CommitLASRequest(BaseModel):
     fileName: Optional[str] = None
     content: Optional[str] = None
     lasText: Optional[str] = None
+    mergeMode: Optional[str] = None
 
 class CleanRequest(BaseModel):
     content: Optional[str] = None

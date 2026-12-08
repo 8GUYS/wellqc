@@ -23,7 +23,8 @@ import { UploadHeader } from "@/components/upload/upload-header";
 import { UploadDropzone } from "@/components/upload/upload-dropzone";
 import { BatchQueueList } from "@/components/upload/batch-queue-list";
 import { RestoredSessionBanner } from "@/components/upload/restored-session-banner";
-import { UploadedFilesTable } from "@/components/upload/uploaded-files-table";
+import { WellTable } from "@/components/wells/well-table";
+import { MergeConflictModal, WellMergeConflict } from "@/components/upload/merge-conflict-modal";
 import { OnboardingWelcomeBanner } from "@/components/dashboard/dashboard-tour";
 import { QueuedLASFile, UploadWorkspaceState, SavedWellSummary } from "@/types/upload";
 import { PaystackUpgradeModal } from "@/components/payments/paystack-upgrade-modal";
@@ -138,6 +139,10 @@ function LASUploadWorkspace() {
   const [restoredFromStorage, setRestoredFromStorage] = useState(false);
   const [wellsRefreshKey, setWellsRefreshKey] = useState(0);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
+  const [pendingMergeConflict, setPendingMergeConflict] = useState<{
+    conflict: WellMergeConflict;
+    resolve: (choice: "cancel" | "new" | "add") => void;
+  } | null>(null);
 
   const userTier = (currentUser?.tier || "").toUpperCase();
   const userRole = (currentUser?.role || "USER").toUpperCase();
@@ -377,11 +382,15 @@ function LASUploadWorkspace() {
     setSavedWell(file.savedWell || null);
   };
 
-  const commitFile = async (name: string, content: string): Promise<CommitWellResponse> => {
+  const commitFile = async (
+    name: string,
+    content: string,
+    mergeMode?: "new" | "add"
+  ): Promise<CommitWellResponse> => {
     const response = await fetch("/api/las", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fileName: name, content }),
+      body: JSON.stringify({ fileName: name, content, ...(mergeMode ? { mergeMode } : {}) }),
     });
 
     let result: {
@@ -391,7 +400,7 @@ function LASUploadWorkspace() {
       qa?: QualityAnalysisResult;
       ai?: AIAnalysisOutput;
       error?: string;
-      detail?: string;
+      detail?: string | WellMergeConflict;
     } | null = null;
     try {
       result = await response.json();
@@ -400,6 +409,27 @@ function LASUploadWorkspace() {
         `Server returned HTTP ${response.status} (${response.statusText || "Unexpected error response"}).`,
         response.status
       );
+    }
+
+    // Item 17: Handle 409 WELL_MERGE_CONFLICT by prompting the user and retrying with chosen mergeMode
+    if (
+      response.status === 409 &&
+      result?.detail &&
+      typeof result.detail === "object" &&
+      result.detail.code === "WELL_MERGE_CONFLICT"
+    ) {
+      const conflictObj = result.detail;
+      const choice = await new Promise<"cancel" | "new" | "add">((resolve) => {
+        setPendingMergeConflict({ conflict: conflictObj, resolve });
+      });
+      setPendingMergeConflict(null);
+      if (choice === "cancel") {
+        throw new LASApiError(
+          `Upload cancelled: "${name}" matched existing well "${conflictObj.existingWellName}".`,
+          409
+        );
+      }
+      return commitFile(name, content, choice);
     }
 
     if (!response.ok || !result?.well) {
@@ -1040,13 +1070,22 @@ function LASUploadWorkspace() {
         </div>
       )}
 
-      {/* Uploaded Well Files Catalog (Item #15: dead onSelectWell prop removed) */}
+      {/* Uploaded Well Files Catalog (Unified WellTable component — Item 15) */}
       <div id="database-wells-catalog" className="pt-6 border-t border-wellqc-border scroll-mt-6">
-        <UploadedFilesTable
+        <WellTable
+          mode="upload"
           refreshTrigger={wellsRefreshKey}
           activeWellId={savedWell?.id || null}
         />
       </div>
+
+      {/* Well Merge Conflict Dialog (Item 17) */}
+      <MergeConflictModal
+        conflict={pendingMergeConflict?.conflict || null}
+        onResolve={(choice) => {
+          pendingMergeConflict?.resolve(choice);
+        }}
+      />
 
       {/* Paystack License Gatekeeper */}
       <PaystackUpgradeModal

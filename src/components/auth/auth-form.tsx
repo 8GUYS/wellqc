@@ -21,6 +21,7 @@ import {
   Building2,
 } from "lucide-react";
 import { safeReadJson } from "@/lib/http-client";
+import { clearUserLocalData, resetMeCache } from "@/lib/user-local-data";
 
 export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const router = useRouter();
@@ -186,12 +187,9 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         return;
       }
 
-      // Clear any previous user's workspace session from this device
-      try {
-        localStorage.removeItem("wellqc_upload_workspace");
-        localStorage.removeItem("wellqc_latest_committed_well");
-        localStorage.removeItem("wellqc_active_user_id");
-      } catch { }
+      // Clear any previous user's workspace session & last-opened well from this device
+      clearUserLocalData();
+      resetMeCache();
 
       router.replace("/upload");
       router.refresh();

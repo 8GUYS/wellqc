@@ -69,7 +69,7 @@ export interface AuditCertificateData {
 // 11 Industry & NUPRC Standardized Anomaly Categories
 export const NUPRC_11_ANOMALY_CATEGORIES = [
   { code: "DUPLICATE_DEPTH", name: "Duplicate Depth Index Rows", severity: "CRITICAL" },
-  { code: "IMPOSSIBLE_VALUE", name: "Thermodynamic Physical Boundary Violations", severity: "CRITICAL" },
+  { code: "IMPOSSIBLE_VALUE", name: "Outside Physical Limits", severity: "CRITICAL" },
   { code: "EXTREME_SPIKE", name: "High-Frequency Electrical / Transit Spikes (> 4.5σ)", severity: "WARNING" },
   { code: "NULL_CLUSTER", name: "Contiguous Sensor Dropouts & Null Clusters", severity: "WARNING" },
   { code: "NULL_DEPTH", name: "Null Depth Index Readings", severity: "CRITICAL" },

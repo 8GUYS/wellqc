@@ -9,7 +9,13 @@ from sqlalchemy import desc, asc, or_
 from backend.app.core.database import get_db
 from backend.app.core.dependencies import get_current_user
 from backend.app.core.security import compute_nuprc_seal, normalize_role
-from backend.app.core.tenancy import can_access_well, is_org_schema_ready, safe_user_org_id, well_access_filter
+from backend.app.core.tenancy import (
+    can_access_well,
+    is_org_schema_ready,
+    safe_user_org_id,
+    safe_user_org_role,
+    well_access_filter,
+)
 from backend.app.core.rate_limit import RateLimitDependency
 from backend.app.models.models import (
     ActivityLog,
@@ -52,52 +58,82 @@ def invalidate_wells_cache():
 def _extract_curve_summaries(
     latest_report: Optional[QualityReport],
     latest_las_file: Optional[LASFile],
+    curve_descriptions: Optional[Dict[str, str]] = None,
 ) -> List[Dict[str, Any]]:
     if not latest_las_file:
         return []
+
+    desc_map = curve_descriptions or {}
+
+    # Build anomaly lookup per curve mnemonic from the stored QualityReport (Item 23)
+    anoms_by_curve: Dict[str, List[Dict[str, Any]]] = {}
+    if latest_report and hasattr(latest_report, "anomalies") and latest_report.anomalies:
+        for anom in latest_report.anomalies:
+            mnem = (getattr(anom, "curveMnemonic", None) or "").strip().upper()
+            if not mnem:
+                continue
+            anoms_by_curve.setdefault(mnem, []).append({
+                "curveMnemonic": anom.curveMnemonic,
+                "depthStart": anom.depthStart,
+                "depthEnd": anom.depthEnd,
+                "anomalyType": anom.anomalyType,
+                "severity": anom.severity,
+                "description": anom.description,
+                "suggestedCorrection": anom.suggestedCorrection,
+            })
+
+    # Item 24: Prefer stored quality engine scores from reportJson.curveSummaries so well page & upload match 100%
+    if latest_report and getattr(latest_report, "reportJson", None):
+        try:
+            rj = json.loads(latest_report.reportJson)
+            stored_summaries = rj.get("curveSummaries") if isinstance(rj, dict) else None
+            if isinstance(stored_summaries, list) and stored_summaries:
+                enriched: List[Dict[str, Any]] = []
+                for cs in stored_summaries:
+                    if not isinstance(cs, dict):
+                        continue
+                    mnem = str(cs.get("mnemonic") or "")
+                    mnem_up = mnem.strip().upper()
+                    std_mnem = str(cs.get("standardMnemonic") or "UNKNOWN")
+                    cs_anoms = cs.get("anomalies") or anoms_by_curve.get(mnem_up) or []
+                    enriched.append({
+                        "mnemonic": mnem,
+                        "standardMnemonic": std_mnem,
+                        "unit": str(cs.get("unit") or ""),
+                        "description": desc_map.get(mnem_up, ""),
+                        "nullCount": int(cs.get("nullCount") or 0),
+                        "totalPoints": int(cs.get("totalPoints") or 0),
+                        "nullPercentage": float(cs.get("nullPercentage") or 0.0),
+                        "minVal": cs.get("minVal"),
+                        "maxVal": cs.get("maxVal"),
+                        "meanVal": cs.get("meanVal"),
+                        "healthScore": int(cs.get("healthScore") if cs.get("healthScore") is not None else 100),
+                        "status": str(cs.get("status") or "EXCELLENT"),
+                        "anomalies": cs_anoms,
+                    })
+                if enriched:
+                    return enriched
+        except Exception:
+            pass
 
     curves = getattr(latest_las_file, "curves", None)
     if not curves:
         return []
 
-    # Map anomalies by curve mnemonic to accurately calculate per-curve health score
-    curve_anom_counts: Dict[str, Dict[str, int]] = {}
-    if latest_report and hasattr(latest_report, "anomalies") and latest_report.anomalies:
-        for anom in latest_report.anomalies:
-            mnem = (getattr(anom, "curveMnemonic", None) or "").strip().upper()
-            if mnem:
-                if mnem not in curve_anom_counts:
-                    curve_anom_counts[mnem] = {"CRITICAL": 0, "WARNING": 0, "OTHER": 0}
-                sev = (getattr(anom, "severity", None) or "").strip().upper()
-                if sev == "CRITICAL":
-                    curve_anom_counts[mnem]["CRITICAL"] += 1
-                elif sev in ("WARNING", "MODERATE"):
-                    curve_anom_counts[mnem]["WARNING"] += 1
-                else:
-                    curve_anom_counts[mnem]["OTHER"] += 1
-
     summaries = []
     for curve in curves:
-        health_score = 100
-        null_pct = curve.nullPercentage or 0.0
-        if null_pct > 50:
-            health_score -= 40
-        elif null_pct > 20:
-            health_score -= 20
-        elif null_pct > 5:
-            health_score -= 10
-
-        # Accurately penalize for detected quality anomalies on this curve
-        mnem_key = (curve.originalMnemonic or "").strip().upper()
-        std_key = (curve.standardMnemonic or "").strip().upper()
-        anom_info = curve_anom_counts.get(mnem_key) or curve_anom_counts.get(std_key) or {"CRITICAL": 0, "WARNING": 0, "OTHER": 0}
-
-        health_score -= anom_info["CRITICAL"] * 25
-        health_score -= anom_info["WARNING"] * 10
-        health_score -= anom_info["OTHER"] * 3
-        health_score = max(0, min(100, health_score))
-
-        # Consistent status grade derived directly from the computed health score
+        mnem_up = (curve.originalMnemonic or "").strip().upper()
+        curve_anoms = anoms_by_curve.get(mnem_up, [])
+        crit_cnt = sum(1 for a in curve_anoms if str(a.get("severity", "")).upper() == "CRITICAL")
+        warn_cnt = sum(1 for a in curve_anoms if str(a.get("severity", "")).upper() in ("WARNING", "MODERATE"))
+        null_pct = float(curve.nullPercentage or 0.0)
+        health_score = max(
+            0,
+            min(
+                100,
+                round(100 - min(30.0, null_pct * 0.5) - min(75.0, crit_cnt * 15.0) - min(40.0, warn_cnt * 8.0)),
+            ),
+        )
         if health_score >= 90:
             status_str = "EXCELLENT"
         elif health_score >= 75:
@@ -111,6 +147,7 @@ def _extract_curve_summaries(
             "mnemonic": curve.originalMnemonic,
             "standardMnemonic": curve.standardMnemonic or "UNKNOWN",
             "unit": curve.unit or "",
+            "description": desc_map.get(mnem_up, ""),
             "nullCount": curve.nullCount or 0,
             "totalPoints": curve.totalPoints or 0,
             "nullPercentage": null_pct,
@@ -119,11 +156,15 @@ def _extract_curve_summaries(
             "meanVal": curve.meanVal,
             "healthScore": health_score,
             "status": status_str,
-            "anomalies": [],
+            "anomalies": curve_anoms,
         })
     return summaries
 
-def _to_well_list_item(well: Well) -> Dict[str, Any]:
+def _to_well_list_item(
+    well: Well,
+    current_user: Optional[User] = None,
+    include_curve_summaries: bool = True,
+) -> Dict[str, Any]:
     latest_las_file = None
     if well.lasFiles:
         sorted_las = sorted(
@@ -149,28 +190,39 @@ def _to_well_list_item(well: Well) -> Dict[str, Any]:
         )
         latest_report = sorted_reports[0]
 
-    curve_summaries = _extract_curve_summaries(latest_report, latest_las_file)
+    curve_summaries = (
+        _extract_curve_summaries(latest_report, latest_las_file)
+        if include_curve_summaries
+        else []
+    )
 
     anomaly_cnt = 0
     if latest_report:
         anomaly_cnt = latest_report.anomalyCount if latest_report.anomalyCount is not None else 0
 
-    uploader_name = None
-    uploader_email = None
-    if well.owner:
-        uploader_name = well.owner.name
-        uploader_email = well.owner.email
-    elif latest_las_file and latest_las_file.uploadedBy:
-        uploader_name = latest_las_file.uploadedBy.name
-        uploader_email = latest_las_file.uploadedBy.email
+    # Last uploader comes from the latest LAS file first, then well owner
+    latest_uploader_name = None
+    latest_uploader_email = None
+    if latest_las_file and latest_las_file.uploadedBy:
+        latest_uploader_name = latest_las_file.uploadedBy.name
+        latest_uploader_email = latest_las_file.uploadedBy.email
+    elif well.owner:
+        latest_uploader_name = well.owner.name
+        latest_uploader_email = well.owner.email
     elif well.lasFiles:
         for lf in well.lasFiles:
             if lf.uploadedBy:
-                uploader_name = lf.uploadedBy.name
-                uploader_email = lf.uploadedBy.email
+                latest_uploader_name = lf.uploadedBy.name
+                latest_uploader_email = lf.uploadedBy.email
                 break
 
-    return {
+    latest_uploaded_at = (
+        latest_las_file.createdAt.isoformat()
+        if latest_las_file and latest_las_file.createdAt
+        else (well.createdAt.isoformat() if well.createdAt else None)
+    )
+
+    item: Dict[str, Any] = {
         "id": well.id,
         "apiNo": well.apiNo,
         "name": well.name,
@@ -192,31 +244,52 @@ def _to_well_list_item(well: Well) -> Dict[str, Any]:
         "latestLasFileId": latest_las_file.id if latest_las_file else None,
         "latestLasFileCreatedAt": latest_las_file.createdAt.isoformat() if latest_las_file and latest_las_file.createdAt else None,
         "latestReportId": latest_report.id if latest_report else None,
+        "fileCount": len(well.lasFiles or []),
         "curveCount": latest_las_file.curveCount if latest_las_file else 0,
         "pointCount": latest_las_file.pointCount if latest_las_file else 0,
         "anomalyCount": anomaly_cnt,
-        "curveSummaries": curve_summaries,
         "ownerId": well.ownerId,
-        "uploaderName": uploader_name,
-        "uploaderEmail": uploader_email,
-        "signature": compute_nuprc_seal(
+        "uploaderName": latest_uploader_name,
+        "uploaderEmail": latest_uploader_email,
+        "latestUploaderName": latest_uploader_name,
+        "latestUploadedAt": latest_uploaded_at,
+        "canDelete": _can_delete_well(current_user, well) if current_user is not None else False,
+        "createdAt": well.createdAt.isoformat() if well.createdAt else "",
+        "updatedAt": well.updatedAt.isoformat() if well.updatedAt else "",
+    }
+    if include_curve_summaries:
+        item["curveSummaries"] = curve_summaries
+        item["signature"] = compute_nuprc_seal(
             well_name=well.name,
             quality_score=well.qualityScore,
             api_no=well.apiNo,
             well_id=well.id,
             timestamp=well.updatedAt.isoformat() if well.updatedAt else None,
-        ),
-        "createdAt": well.createdAt.isoformat() if well.createdAt else "",
-        "updatedAt": well.updatedAt.isoformat() if well.updatedAt else "",
-    }
+        )
+    return item
 
 
 @router.get("")
 def list_wells(
+    view: Optional[str] = None,
+    grade: Optional[str] = None,
+    q: Optional[str] = None,
+    limit: int = 25,
+    offset: int = 0,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    cache_key = f"{current_user.id}:{safe_user_org_id(current_user) or 'solo'}:{normalize_role(current_user.role)}"
+    is_table_view = (view or "").strip().lower() == "table"
+    norm_grade = (grade or "").strip().upper()
+    norm_q = (q or "").strip().lower()
+    safe_limit = max(1, min(limit, 100))
+    safe_offset = max(0, offset)
+
+    cache_key = (
+        f"{current_user.id}:{safe_user_org_id(current_user) or 'solo'}:"
+        f"{normalize_role(current_user.role)}:{'table' if is_table_view else 'full'}:"
+        f"{norm_grade}:{norm_q}:{safe_limit}:{safe_offset}"
+    )
     now = datetime.now(timezone.utc).timestamp()
     if cache_key in _wells_cache:
         cached_ts, cached_data = _wells_cache[cache_key]
@@ -224,36 +297,132 @@ def list_wells(
             return cached_data
 
     try:
-        query = db.query(Well).options(
-            selectinload(Well.owner),
-            selectinload(Well.lasFiles).options(
-                defer(LASFile.rawContent),
-                defer(LASFile.rawHeader),
-            ).selectinload(LASFile.curves).options(
-                defer(Curve.dataJson),
-            ),
-            selectinload(Well.lasFiles).selectinload(LASFile.uploadedBy),
-            selectinload(Well.lasFiles).selectinload(LASFile.reports).options(
-                defer(QualityReport.reportJson),
-                defer(QualityReport.aiSummary),
-                defer(QualityReport.recommendations),
-            ),
-            selectinload(Well.reports).options(
-                defer(QualityReport.reportJson),
-                defer(QualityReport.aiSummary),
-                defer(QualityReport.recommendations),
-            ),
-        )
+        if is_table_view:
+            query = db.query(Well).options(
+                selectinload(Well.owner),
+                selectinload(Well.lasFiles).options(
+                    defer(LASFile.rawContent),
+                    defer(LASFile.rawHeader),
+                ).selectinload(LASFile.uploadedBy),
+                selectinload(Well.lasFiles).selectinload(LASFile.reports).options(
+                    defer(QualityReport.reportJson),
+                    defer(QualityReport.aiSummary),
+                    defer(QualityReport.recommendations),
+                ),
+                selectinload(Well.reports).options(
+                    defer(QualityReport.reportJson),
+                    defer(QualityReport.aiSummary),
+                    defer(QualityReport.recommendations),
+                ),
+            )
+        else:
+            query = db.query(Well).options(
+                selectinload(Well.owner),
+                selectinload(Well.lasFiles).options(
+                    defer(LASFile.rawContent),
+                    defer(LASFile.rawHeader),
+                ).selectinload(LASFile.curves).options(
+                    defer(Curve.dataJson),
+                ),
+                selectinload(Well.lasFiles).selectinload(LASFile.uploadedBy),
+                selectinload(Well.lasFiles).selectinload(LASFile.reports).options(
+                    defer(QualityReport.reportJson),
+                    defer(QualityReport.aiSummary),
+                    defer(QualityReport.recommendations),
+                ),
+                selectinload(Well.reports).options(
+                    defer(QualityReport.reportJson),
+                    defer(QualityReport.aiSummary),
+                    defer(QualityReport.recommendations),
+                ),
+            )
+
         access_expr = well_access_filter(current_user)
         if access_expr is not None:
             query = query.filter(access_expr)
         wells = query.order_by(desc(Well.updatedAt)).all()
-        result = {"wells": [_to_well_list_item(w) for w in wells]}
+
+        if is_table_view:
+            all_items = [_to_well_list_item(w, current_user=current_user, include_curve_summaries=False) for w in wells]
+
+            # Summary counts over ALL user wells by stored grade
+            total_wells = len(all_items)
+            ready_wells = 0
+            needs_repair_wells = 0
+            total_curves = 0
+            scored_values: List[float] = []
+
+            for item in all_items:
+                g = (item.get("qualityGrade") or "").strip().upper()
+                if g in ("EXCELLENT", "GOOD"):
+                    ready_wells += 1
+                elif g in ("POOR", "CRITICAL"):
+                    needs_repair_wells += 1
+                total_curves += int(item.get("curveCount") or 0)
+                if isinstance(item.get("qualityScore"), (int, float)):
+                    scored_values.append(float(item["qualityScore"]))
+
+            avg_score = round(sum(scored_values) / len(scored_values)) if scored_values else 0
+
+            # Filter by stored grade
+            filtered = all_items
+            if norm_grade and norm_grade != "ALL":
+                if norm_grade == "NOT_GRADED":
+                    filtered = [
+                        it for it in filtered
+                        if (it.get("qualityGrade") or "").strip().upper()
+                        not in ("EXCELLENT", "GOOD", "POOR", "CRITICAL")
+                    ]
+                else:
+                    filtered = [
+                        it for it in filtered
+                        if (it.get("qualityGrade") or "").strip().upper() == norm_grade
+                    ]
+
+            # Server-side search
+            if norm_q:
+                filtered = [
+                    it for it in filtered
+                    if norm_q in (it.get("name") or "").lower()
+                    or norm_q in (it.get("apiNo") or "").lower()
+                    or norm_q in (it.get("operatorName") or "").lower()
+                    or norm_q in (it.get("fieldName") or "").lower()
+                    or norm_q in (it.get("latestLasFileName") or "").lower()
+                ]
+
+            filtered_total = len(filtered)
+            page_items = filtered[safe_offset : safe_offset + safe_limit]
+
+            result = {
+                "wells": page_items,
+                "total": filtered_total,
+                "limit": safe_limit,
+                "offset": safe_offset,
+                "summary": {
+                    "totalWells": total_wells,
+                    "readyWells": ready_wells,
+                    "needsRepairWells": needs_repair_wells,
+                    "totalCurves": total_curves,
+                    "avgScore": avg_score,
+                },
+            }
+            _wells_cache[cache_key] = (now, result)
+            return result
+
+        result = {
+            "wells": [
+                _to_well_list_item(w, current_user=current_user, include_curve_summaries=True)
+                for w in wells
+            ]
+        }
         _wells_cache[cache_key] = (now, result)
         return result
     except Exception as e:
         logger.error(f"Error listing wells: {e}", exc_info=True)
-        return {"wells": [], "error": "Unable to load well assets right now. Please try again."}
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Couldn't load your wells. Please try again.",
+        )
 
 
 @router.post("", dependencies=[Depends(RateLimitDependency(max_requests=30, window_seconds=60, action="create_well"))])
@@ -732,38 +901,177 @@ def get_well_detail(
         )
         latest_report = sorted_reports[0]
 
-    curve_summaries = _extract_curve_summaries(latest_report, latest_las_file)
+    # Build parsed ~WELL and ~CURVE header sections (Items 19, 25, 31, 32)
+    from backend.app.services.las_header import parse_header_sections
+    from backend.app.services.parser import parse_las_content
+    from backend.app.services import r2_storage
 
-    # Build curves data for chart visualization and multi-track wireline viewer
-    curves_data = []
+    raw_header = latest_las_file.rawHeader if latest_las_file and latest_las_file.rawHeader else ""
+    header_sections = parse_header_sections(raw_header)
+    curve_desc_map: Dict[str, str] = {
+        line["mnemonic"].strip().upper(): line.get("description", "")
+        for line in header_sections.get("curveLines", [])
+        if line.get("mnemonic")
+    }
+
+    curve_summaries = _extract_curve_summaries(latest_report, latest_las_file, curve_descriptions=curve_desc_map)
+
+    # Item 18, 20, 22, 40: Load FULL original LAS data (never thinned to 3,000 points), preserve file order,
+    # never duplicate curves under standardMnemonic, emit None for missing readings, and compute nullIntervals.
     depth_array: List[float] = []
-    curves_dict: Dict[str, List[float]] = {}
+    curves_dict: Dict[str, List[Optional[float]]] = {}
+    curve_info: List[Dict[str, str]] = []
+    null_intervals: Dict[str, List[Dict[str, Any]]] = {}
+
     start_depth = latest_las_file.startDepth if latest_las_file and latest_las_file.startDepth is not None else 0.0
     stop_depth = latest_las_file.stopDepth if latest_las_file and latest_las_file.stopDepth is not None else (well.tdFt or 0.0)
+    step_depth = latest_las_file.stepDepth if latest_las_file and latest_las_file.stepDepth is not None else None
     depth_unit = latest_las_file.depthUnit if latest_las_file and latest_las_file.depthUnit else (well.depthUnit or "FT")
+    null_value = latest_las_file.nullValue if latest_las_file else None
 
-    if latest_las_file and latest_las_file.curves:
-        for c in latest_las_file.curves:
+    full_loaded = False
+    if latest_las_file:
+        full_text: Optional[str] = None
+        r2_key = getattr(latest_las_file, "r2Key", None)
+        if r2_key:
+            full_text = r2_storage.download_las(r2_key)
+        if not full_text:
+            # Fetch rawContent only if R2 is not populated (deferred on initial query)
+            raw_row = db.query(LASFile.rawContent).filter(LASFile.id == latest_las_file.id).first()
+            if raw_row and raw_row[0]:
+                full_text = raw_row[0]
+
+        if full_text:
+            try:
+                parsed_full = parse_las_content(full_text)
+                depth_array = [float(d) for d in (parsed_full.data.depth or [])]
+                if parsed_full.wellInfo.nullValue is not None and null_value is None:
+                    null_value = parsed_full.wellInfo.nullValue
+
+                # Map DB standardMnemonic lookup by originalMnemonic
+                db_std_map: Dict[str, str] = {}
+                for dbc in (latest_las_file.curves or []):
+                    db_std_map[(dbc.originalMnemonic or "").strip().upper()] = dbc.standardMnemonic or "UNKNOWN"
+
+                for c_meta in parsed_full.curves:
+                    mnem = c_meta.mnemonic.strip()
+                    mnem_up = mnem.upper()
+                    std_m = db_std_map.get(mnem_up)
+                    if not std_m:
+                        std_res = standardise_mnemonic(mnem, c_meta.unit)
+                        std_m = std_res.standardMnemonic if std_res.isAutoMatched else "UNKNOWN"
+                    raw_vals = parsed_full.data.curves.get(c_meta.mnemonic, [])
+                    clean_vals: List[Optional[float]] = []
+                    intervals: List[Dict[str, Any]] = []
+                    in_gap = False
+                    gap_start_idx = 0
+
+                    for idx, v in enumerate(raw_vals):
+                        is_missing = (
+                            v is None
+                            or (isinstance(v, float) and np.isnan(v))
+                            or (null_value is not None and isinstance(v, (int, float)) and abs(float(v) - float(null_value)) < 1e-6)
+                        )
+                        if is_missing:
+                            clean_vals.append(None)
+                            if not in_gap:
+                                in_gap = True
+                                gap_start_idx = idx
+                        else:
+                            clean_vals.append(float(v))
+                            if in_gap:
+                                if gap_start_idx < len(depth_array) and (idx - 1) < len(depth_array):
+                                    intervals.append({
+                                        "depthStart": depth_array[gap_start_idx],
+                                        "depthEnd": depth_array[idx - 1],
+                                        "count": idx - gap_start_idx,
+                                    })
+                                in_gap = False
+                    if in_gap and gap_start_idx < len(depth_array) and len(raw_vals) - 1 < len(depth_array):
+                        intervals.append({
+                            "depthStart": depth_array[gap_start_idx],
+                            "depthEnd": depth_array[len(raw_vals) - 1],
+                            "count": len(raw_vals) - gap_start_idx,
+                        })
+
+                    curves_dict[mnem] = clean_vals
+                    null_intervals[mnem] = intervals
+                    desc_txt = c_meta.description or curve_desc_map.get(mnem_up, "")
+                    label = f"{mnem} ({std_m})" if std_m and std_m != "UNKNOWN" and std_m.upper() != mnem_up else mnem
+                    curve_info.append({
+                        "mnemonic": mnem,
+                        "standardMnemonic": std_m,
+                        "unit": c_meta.unit or "",
+                        "description": desc_txt,
+                        "label": label,
+                    })
+                full_loaded = True
+            except Exception as parse_err:
+                logger.warning("Full raw LAS load fell back to DB curves for well %s: %s", well.id, parse_err)
+
+    if not full_loaded and latest_las_file and latest_las_file.curves:
+        # Order DB curves by header ~CURVE order when available
+        header_order = {
+            line["mnemonic"].strip().upper(): idx
+            for idx, line in enumerate(header_sections.get("curveLines", []))
+            if line.get("mnemonic")
+        }
+        ordered_curves = sorted(
+            latest_las_file.curves,
+            key=lambda c: header_order.get((c.originalMnemonic or "").strip().upper(), 9999),
+        )
+        for c in ordered_curves:
             try:
                 pts = json.loads(c.dataJson) if c.dataJson else []
             except Exception:
                 pts = []
-            curves_data.append({
-                "mnemonic": c.originalMnemonic,
-                "standardMnemonic": c.standardMnemonic,
-                "unit": c.unit,
-                "points": pts,
-            })
-
-            # Extract depth array from first curve with valid points
             if not depth_array and pts:
                 depth_array = [float(p.get("depth", 0.0)) for p in pts if isinstance(p, dict) and "depth" in p]
 
-            # Populate curve arrays for Wireline Log Viewer
-            vals = [float(p.get("value", -999.25)) for p in pts if isinstance(p, dict) and "value" in p]
-            curves_dict[c.originalMnemonic.upper()] = vals
-            if c.standardMnemonic and c.standardMnemonic.upper() != c.originalMnemonic.upper():
-                curves_dict[c.standardMnemonic.upper()] = vals
+            mnem = c.originalMnemonic.strip()
+            mnem_up = mnem.upper()
+            vals: List[Optional[float]] = []
+            for p in pts:
+                if not isinstance(p, dict):
+                    continue
+                v = p.get("value")
+                is_missing = (
+                    v is None
+                    or (isinstance(v, float) and np.isnan(v))
+                    or (null_value is not None and isinstance(v, (int, float)) and abs(float(v) - float(null_value)) < 1e-6)
+                )
+                vals.append(None if is_missing else float(v))
+
+            # Item 18: Store curve ONCE under its own file mnemonic (never duplicate under standardMnemonic)
+            curves_dict[mnem] = vals
+            std_m = c.standardMnemonic or "UNKNOWN"
+            desc_txt = curve_desc_map.get(mnem_up, "")
+            label = f"{mnem} ({std_m})" if std_m != "UNKNOWN" and std_m.upper() != mnem_up else mnem
+            curve_info.append({
+                "mnemonic": mnem,
+                "standardMnemonic": std_m,
+                "unit": c.unit or "",
+                "description": desc_txt,
+                "label": label,
+            })
+
+    # Item 34: Extract missingStandardCurves from reportJson (7 core curves: GR, RHOB, NPHI, DT, RT, CALI, SP)
+    core_7 = ["GR", "RHOB", "NPHI", "DT", "RT", "CALI", "SP"]
+    missing_std_curves: Optional[List[str]] = None
+    if latest_report and getattr(latest_report, "reportJson", None):
+        try:
+            rj = json.loads(latest_report.reportJson)
+            if isinstance(rj, dict) and isinstance(rj.get("missingStandardCurves"), list):
+                missing_std_curves = [str(m) for m in rj["missingStandardCurves"]]
+        except Exception:
+            pass
+    if missing_std_curves is None:
+        present_std = {
+            (ci.get("standardMnemonic") or "").upper()
+            for ci in curve_info
+            if ci.get("standardMnemonic") and ci.get("standardMnemonic") != "UNKNOWN"
+        }
+        missing_std_curves = [c for c in core_7 if c not in present_std]
 
     # Recommendations parsing
     recs: List[str] = []
@@ -797,17 +1105,24 @@ def get_well_detail(
     }
 
     return {
-        "well": _to_well_list_item(well),
+        "well": _to_well_list_item(well, current_user=current_user),
         "aiSummary": latest_report.aiSummary if latest_report and latest_report.aiSummary else "Upload a LAS file to generate a petrophysical summary.",
         "recommendations": recs,
         "curvesData": curves_matrix,
         "curvesMatrix": curves_matrix,
+        "curveInfo": curve_info,
+        "nullValue": null_value,
+        "nullIntervals": null_intervals,
+        "sampleCount": len(depth_array),
         "startDepth": start_depth,
         "stopDepth": stop_depth,
+        "stepDepth": step_depth,
         "depthUnit": depth_unit,
+        "headerSections": header_sections,
+        "missingStandardCurves": missing_std_curves,
         "curveSummaries": curve_summaries,
         "anomalies": anomalies_list,
-        "rawHeader": latest_las_file.rawHeader if latest_las_file and latest_las_file.rawHeader else "",
+        "rawHeader": raw_header,
     }
 
 
@@ -899,7 +1214,7 @@ def bulk_delete_wells(
     if unauthorized:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="You may only delete well logs that you uploaded or that belong to your administered workspace.",
+            detail="You can only delete wells you uploaded.",
         )
 
     deleted_ids = []
@@ -963,7 +1278,7 @@ def delete_well(
     if not _can_delete_well(current_user, well):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="You may only delete well logs that you uploaded or that belong to your administered workspace.",
+            detail="You can only delete wells you uploaded.",
         )
 
     well_name = well.name
@@ -989,4 +1304,130 @@ def delete_well(
         "success": True,
         "r2Purged": r2_purged,
         "message": f"Well {well_name} and all associated LAS logs permanently purged from active storage.",
+    }
+
+
+@router.post("/{id}/files/{file_id}/split", summary="Admin: Split a wrongly merged LAS file into its own well")
+def split_las_file_into_new_well(
+    id: str,
+    file_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Item 17: Admin endpoint to move a wrongly merged LASFile into its own Well
+    and restore the original Well's metadata from its remaining latest LASFile.
+    """
+    import os
+    import uuid as _uuid
+    from backend.app.services.parser import parse_las_content
+    from backend.app.services.petro_utils import convert_depth_to_feet
+
+    if normalize_role(current_user.role) != "ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only platform administrators can split merged LAS files.",
+        )
+
+    well = (
+        db.query(Well)
+        .options(selectinload(Well.lasFiles).selectinload(LASFile.reports))
+        .filter(Well.id == id)
+        .first()
+    )
+    if not well:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Well not found.")
+
+    target_file = next((lf for lf in (well.lasFiles or []) if lf.id == file_id), None)
+    if not target_file:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="LAS file not found on this well.")
+
+    if len(well.lasFiles or []) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Well only has one LAS file; nothing to split.",
+        )
+
+    file_stem = os.path.splitext(target_file.originalName or "SPLIT-WELL")[0].strip() or "SPLIT-WELL"
+    new_well_kwargs: Dict[str, Any] = dict(
+        apiNo=f"{well.apiNo}-SPLIT-{_uuid.uuid4().hex[:6].upper()}",
+        name=file_stem,
+        operatorName=well.operatorName,
+        fieldName=well.fieldName,
+        basin=well.basin,
+        country=well.country,
+        latitude=well.latitude,
+        longitude=well.longitude,
+        tdFt=convert_depth_to_feet(target_file.stopDepth, target_file.depthUnit or "FT")
+        if target_file.stopDepth is not None
+        else well.tdFt,
+        depthUnit=target_file.depthUnit or well.depthUnit or "FT",
+        qualityScore=well.qualityScore,
+        qualityGrade=well.qualityGrade,
+        status="ACTIVE",
+        ownerId=target_file.ownerId or well.ownerId,
+    )
+    if is_org_schema_ready():
+        new_well_kwargs["organizationId"] = getattr(well, "organizationId", None)
+
+    # Extract original metadata from the target file's header if available
+    if target_file.rawHeader:
+        try:
+            parsed_target = parse_las_content(target_file.rawHeader + "\n~ASCII\n0 0\n")
+            if parsed_target.wellInfo.company:
+                new_well_kwargs["operatorName"] = parsed_target.wellInfo.company
+            if parsed_target.wellInfo.field:
+                new_well_kwargs["fieldName"] = parsed_target.wellInfo.field
+        except Exception:
+            pass
+
+    new_well = Well(**new_well_kwargs)
+    db.add(new_well)
+    db.flush()
+
+    target_file.wellId = new_well.id
+    for rpt in target_file.reports or []:
+        rpt.wellId = new_well.id
+        new_well.qualityScore = rpt.overallScore
+        new_well.qualityGrade = rpt.qualityGrade
+
+    # Restore original well metadata from its remaining latest LASFile
+    remaining = sorted(
+        [lf for lf in (well.lasFiles or []) if lf.id != file_id],
+        key=lambda x: x.createdAt or datetime.min.replace(tzinfo=timezone.utc),
+        reverse=True,
+    )
+    if remaining:
+        orig_latest = remaining[0]
+        if orig_latest.stopDepth is not None:
+            well.tdFt = convert_depth_to_feet(orig_latest.stopDepth, orig_latest.depthUnit or "FT")
+            well.depthUnit = orig_latest.depthUnit or well.depthUnit
+        if orig_latest.rawHeader:
+            try:
+                parsed_orig = parse_las_content(orig_latest.rawHeader + "\n~ASCII\n0 0\n")
+                if parsed_orig.wellInfo.company:
+                    well.operatorName = parsed_orig.wellInfo.company
+                if parsed_orig.wellInfo.field:
+                    well.fieldName = parsed_orig.wellInfo.field
+            except Exception:
+                pass
+        if orig_latest.reports:
+            orig_rpt = sorted(
+                orig_latest.reports,
+                key=lambda r: r.createdAt or datetime.min.replace(tzinfo=timezone.utc),
+                reverse=True,
+            )[0]
+            well.qualityScore = orig_rpt.overallScore
+            well.qualityGrade = orig_rpt.qualityGrade
+
+    well.updatedAt = datetime.now(timezone.utc)
+    db.commit()
+    invalidate_wells_cache()
+
+    return {
+        "success": True,
+        "originalWellId": well.id,
+        "newWellId": new_well.id,
+        "newWellName": new_well.name,
+        "message": f"Split {target_file.originalName} into new well {new_well.name}.",
     }

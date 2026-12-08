@@ -296,6 +296,7 @@ def handle_las(
         raw_file_name=file_name,
         content=content,
         server_aliases=server_aliases,
+        merge_mode=req.mergeMode,
     )
 
 
@@ -817,6 +818,7 @@ def _ingest_one(
         raw_file_name=file_name,
         content=content,
         server_aliases=server_aliases,
+        merge_mode="add",
     )
 
 

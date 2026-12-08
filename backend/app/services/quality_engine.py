@@ -28,7 +28,7 @@ from backend.app.services.standardiser import (
     standardise_mnemonic,
 )
 
-EXPECTED_KEY_CURVES = ["GR", "RHOB", "NPHI", "DT", "RT", "CALI"]
+EXPECTED_KEY_CURVES = ["GR", "RHOB", "NPHI", "DT", "RT", "CALI", "SP"]
 
 # Every anomaly found is reported and counted. Scoring is where the limits are: each kind of
 # penalty has a ceiling, so one badly damaged curve cannot drive a score to 0 on its own.
@@ -340,13 +340,13 @@ def analyze_well_log_quality(
                     d0, d1 = float(depth[s]), float(depth[e - 1])
                     if e - s == 1:
                         desc = (
-                            f"Physically impossible value {seg[0]:.2f} {unit_label} at depth {d0} "
-                            f"(expected {std_def.minPhysical}–{std_def.maxPhysical})"
+                            f"{seg[0]:.2f} {unit_label} at depth {d0} is outside physical limits "
+                            f"({std_def.minPhysical}–{std_def.maxPhysical})"
                         )
                     else:
                         desc = (
-                            f"{e - s} consecutive physically impossible values ({seg.min():.2f} to {seg.max():.2f} {unit_label}) "
-                            f"between {d0} and {d1} (expected {std_def.minPhysical}–{std_def.maxPhysical})"
+                            f"{e - s} consecutive values ({seg.min():.2f} to {seg.max():.2f} {unit_label}) "
+                            f"between {d0} and {d1} are outside physical limits ({std_def.minPhysical}–{std_def.maxPhysical})"
                         )
                     imp_items.append(
                         AnomalyReportItem(

@@ -58,6 +58,7 @@ interface LogViewerProps {
   layoutMode?: "GRAPH" | "SPLIT" | "TABLE" | "VIEW_3D";
   onLayoutModeChange?: (mode: "GRAPH" | "SPLIT" | "TABLE" | "VIEW_3D") => void;
   initialSelectedCurves?: string[];
+  initialTargetDepth?: number | null;
   isFreeTier?: boolean;
   onUpgradeRequest?: () => void;
 }
@@ -132,30 +133,9 @@ function computeSeriesExtents(series: number[]): { min: number; max: number; has
   return { min, max, hasData: true };
 }
 
-// Intelligent default curve selection: picks standard 3-track or up to 3 available curves
+// Show every curve in the file by default in the file's ~CURVE order (Item 40)
 function getDefaultSelectedCurves(available: string[]): string[] {
-  if (available.length <= 3) return [...available];
-  const prioritized: string[] = [];
-  const priorityGroups = [
-    ["GR", "GAMMA", "GRC", "GAM"],
-    ["RT", "RES", "ILD", "LLD", "RD", "RES_DEEP", "LLS", "ILM"],
-    ["DT", "SONIC", "DTCO", "AC", "RHOB", "DEN", "NPHI", "NEUT", "CALI"],
-  ];
-
-  for (const group of priorityGroups) {
-    const found = available.find(
-      (k) => group.includes(k.toUpperCase()) && !prioritized.includes(k)
-    );
-    if (found) prioritized.push(found);
-  }
-
-  // If fewer than 3, add other available curves until reaching 3
-  for (const k of available) {
-    if (prioritized.length >= 3) break;
-    if (!prioritized.includes(k)) prioritized.push(k);
-  }
-
-  return prioritized.length > 0 ? prioritized : available.slice(0, 3);
+  return [...available];
 }
 
 // Helper to detect null or missing values in well log series
@@ -983,36 +963,30 @@ export function WellLogViewer({
         : 680;
 
       return (
-        <div className="bg-white text-black p-4 border-4 border-red-600 rounded-lg shadow-2xl overflow-hidden select-none font-serif">
-          {/* Main Title Banner Header */}
-          <div className="border-2 border-black mb-1 p-2 flex flex-col md:flex-row md:items-center justify-between bg-white text-black text-center font-bold">
-            <div className="w-24 hidden md:block text-left text-xs font-sans">
-              Log Code: <br />
-              <span className="font-mono">ISS 102</span>
-            </div>
-            <div className="flex-1">
-              <h1 className="text-xl md:text-2xl font-black uppercase tracking-widest font-sans border-b-2 border-black pb-1 mb-1">
-                BOREHOLE LOG: {wellName}
-              </h1>
-              <div className="flex justify-around text-xs font-mono">
-                <span>Field: Niger Delta</span>
-                <span>Depth Range: {minDepth} – {maxDepth} {depthUnit}</span>
-                <span>Tracks: {selectedTracks.length} active</span>
+        <div className="bg-white text-black p-4 border border-slate-300 rounded-xl shadow-xl overflow-hidden select-none font-sans">
+          {/* Plain Fact-Only Log Header (Item 19: zero invented Log Code / Scale / Field) */}
+          <div className="border-b border-slate-300 mb-2 pb-2 flex flex-col md:flex-row md:items-center justify-between gap-2 text-slate-900">
+            <div>
+              <h2 className="text-base md:text-lg font-extrabold tracking-tight font-mono">
+                {wellName}
+              </h2>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-slate-600">
+                <span>Interval: {minDepth} – {maxDepth} {depthUnit}</span>
+                <span>&bull;</span>
+                <span>{curvesData.depth.length.toLocaleString()} samples</span>
+                <span>&bull;</span>
+                <span>Curves: {selectedTracks.length} of {Object.keys(curvesData.curves || {}).length} shown</span>
               </div>
             </div>
-            <div className="w-36 text-right text-xs font-sans hidden md:block">
-              Scale 1:{Math.round(500 / zoomLevel)} Wireline <br />
-              <span className="text-[10px] text-slate-600">WellQC+ Telemetry</span>
+            <div className="text-right text-[11px] font-mono text-slate-600">
+              Zoom {Math.round(zoomLevel * 100)}%
             </div>
           </div>
 
-          {/* Real-time Wireline Telemetry HUD */}
-          <div className="mb-2">{renderTelemetryHudBar()}</div>
-
-          {/* Unified Scroll Viewport: Enables full horizontal scrolling across all tracks & vertical windowed depth scrolling */}
+          {/* Unified Scroll Viewport: Depth scrolls vertically, tracks share screen width */}
           <div
             onScroll={handleTrackScroll}
-            className="relative border-2 border-black bg-white overflow-x-auto overflow-y-auto cursor-crosshair"
+            className="relative border border-slate-300 bg-white overflow-x-auto overflow-y-auto cursor-crosshair"
             style={{ height: `${paneHeight + 115}px`, maxHeight: `${VIEWPORT_HEIGHT + 115}px` }}
           >
             <div style={{ minWidth: isMultiTrack ? `${totalLogWidth}px` : "100%", width: isMultiTrack ? "max-content" : "100%" }}>
@@ -1750,12 +1724,12 @@ export function WellLogViewer({
           {/* Zoom & Scale Controls (For Graph & Split Views) */}
           {(layoutMode === "GRAPH" || layoutMode === "SPLIT") && (
             <>
-              {/* Standard API RP 31 Vertical Scale Presets */}
+              {/* Vertical Zoom Controls (Item 21: Zoom in / Normal / Zoom out) */}
               <div className="flex items-center bg-wellqc-card border border-wellqc-border rounded-xl p-1 text-[10px]">
                 {[
-                  { label: "1:200", zoom: 2.5 },
-                  { label: "1:500", zoom: 1.0 },
-                  { label: "1:1000", zoom: 0.6 },
+                  { label: "Zoom in", zoom: 2.5 },
+                  { label: "Normal", zoom: 1.0 },
+                  { label: "Zoom out", zoom: 0.6 },
                 ].map((preset) => (
                   <button
                     key={preset.label}
@@ -1766,7 +1740,7 @@ export function WellLogViewer({
                         ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40"
                         : "text-slate-400 hover:text-white"
                     }`}
-                    title={`Set vertical wireline scale to ${preset.label}`}
+                    title={`Set vertical zoom to ${preset.label}`}
                   >
                     {preset.label}
                   </button>

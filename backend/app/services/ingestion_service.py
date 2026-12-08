@@ -1,7 +1,10 @@
 from datetime import datetime, timezone
 import json
 import math
-from typing import Any, Dict, List
+import os
+import uuid
+from typing import Any, Dict, List, Optional
+from fastapi import HTTPException, status
 from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 from backend.app.core.security import normalize_role
@@ -39,15 +42,17 @@ def commit_las_file_transaction(
     raw_file_name: str,
     content: str,
     server_aliases: List[CustomAliasEntry],
+    merge_mode: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Executes the complete transactional ingestion of a parsed LAS file:
     - Upserts Operator and Field metadata
+    - Detects merge conflicts when an upload matches an existing well and no merge_mode is specified (HTTP 409)
     - Creates or updates Well scoped to authenticated user
-    - Persists LASFile record with raw header
+    - Persists LASFile record with raw header (keeping original filename)
     - Downsamples and inserts Curve records
     - Persists QualityReport and Anomaly records
-    - Emits ActivityLog audit entry
+    - Emits ActivityLog audit entry & invalidates wells cache
     """
     operator_name = parsed.wellInfo.company or "Unknown Operator"
     field_name = parsed.wellInfo.field or "Uploaded Field"
@@ -55,7 +60,12 @@ def commit_las_file_transaction(
     basin = infer_basin(parsed.wellInfo.location, field_name)
     depth_unit = parsed.wellInfo.depthUnit or "FT"
 
-    well_name, file_name = sanitize_well_and_file_name(raw_file_name, parsed.wellInfo.wellName)
+    well_name, fallback_file_name = sanitize_well_and_file_name(raw_file_name, parsed.wellInfo.wellName)
+    # Keep the real uploaded filename whenever one was provided (Item 17)
+    clean_raw_name = os.path.basename((raw_file_name or "").strip())
+    file_name = clean_raw_name if clean_raw_name else fallback_file_name
+    file_stem = os.path.splitext(file_name)[0].strip() or well_name
+
     api_no = generate_unique_api_no(parsed.wellInfo.apiUwi, well_name, user.id, db)
 
     # Upsert Operator
@@ -75,7 +85,7 @@ def commit_las_file_transaction(
         fld.basin = basin
         fld.country = country
 
-    # Upsert Well scoped to current user or their Company Workspace
+    # Check for existing well scoped to current user or their Company Workspace
     from backend.app.core.tenancy import is_org_schema_ready, safe_user_org_id
     user_org_id = safe_user_org_id(user)
     if user_org_id:
@@ -90,6 +100,59 @@ def commit_las_file_transaction(
     else:
         well = db.query(Well).filter(Well.apiNo == api_no, Well.ownerId == user.id).first()
     now = datetime.now(timezone.utc)
+
+    norm_merge = (merge_mode or "").strip().lower() or None
+
+    # Item 17: If an existing well matches and no explicit mergeMode was chosen, stop and return 409 conflict details
+    if well and norm_merge not in ("new", "add"):
+        existing_files = [
+            lf.originalName
+            for lf in sorted(
+                well.lasFiles or [],
+                key=lambda x: x.createdAt or datetime.min.replace(tzinfo=timezone.utc),
+                reverse=True,
+            )
+        ]
+        latest_existing = (well.lasFiles or [None])[0]
+        differences: List[Dict[str, str]] = []
+        if (well.fieldName or "").strip().lower() != field_name.strip().lower():
+            differences.append({"field": "Field", "existing": well.fieldName or "Not in file", "incoming": field_name})
+        if (well.operatorName or "").strip().lower() != operator_name.strip().lower():
+            differences.append({"field": "Operator", "existing": well.operatorName or "Not in file", "incoming": operator_name})
+        existing_depth = (
+            f"{latest_existing.startDepth}–{latest_existing.stopDepth} {latest_existing.depthUnit or 'FT'}"
+            if latest_existing and latest_existing.startDepth is not None and latest_existing.stopDepth is not None
+            else (f"TD {well.tdFt} {well.depthUnit or 'FT'}" if well.tdFt else "Not in file")
+        )
+        incoming_depth = (
+            f"{parsed.wellInfo.startDepth}–{parsed.wellInfo.stopDepth} {depth_unit}"
+            if parsed.wellInfo.startDepth is not None and parsed.wellInfo.stopDepth is not None
+            else "Not in file"
+        )
+        if existing_depth != incoming_depth:
+            differences.append({"field": "Depth Interval", "existing": existing_depth, "incoming": incoming_depth})
+
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "WELL_MERGE_CONFLICT",
+                "message": f"An existing well ({well.name}) matches this file header. Choose whether to save as a new well or add this file to {well.name}.",
+                "existingWellId": well.id,
+                "existingWellName": well.name,
+                "headerWellName": well_name,
+                "fileName": file_name,
+                "suggestedNewName": file_stem,
+                "nameDiffers": well_name.strip().lower() != file_stem.strip().lower(),
+                "existingFiles": existing_files,
+                "differences": differences,
+            },
+        )
+
+    if well and norm_merge == "new":
+        # Create a brand-new Well named after the file stem so the existing well stays untouched
+        well = None
+        well_name = file_stem
+        api_no = f"{api_no}-{uuid.uuid4().hex[:6].upper()}"
 
     if well:
         well.name = well_name
@@ -267,6 +330,10 @@ def commit_las_file_transaction(
     db.add(log)
     db.commit()
 
+    # Immediately invalidate well-list cache so new uploads appear without 30s delay
+    from backend.app.api.wells import invalidate_wells_cache
+    invalidate_wells_cache()
+
     return {
         "message": f"Successfully parsed and uploaded {file_name} for well {well.name}.",
         "well": {
@@ -275,6 +342,8 @@ def commit_las_file_transaction(
             "apiNo": well.apiNo,
             "operator": well.operatorName,
             "operatorName": well.operatorName,
+            "field": well.fieldName,
+            "fieldName": well.fieldName,
             "curveCount": len(parsed.curves),
             "startDepth": las_file.startDepth,
             "stopDepth": las_file.stopDepth,
@@ -287,6 +356,7 @@ def commit_las_file_transaction(
         "reportId": report.id,
         "wellName": well.name,
         "operator": well.operatorName,
+        "field": well.fieldName,
         "curveCount": len(parsed.curves),
         "overallScore": qa.overallScore,
         "qualityGrade": qa.qualityGrade,

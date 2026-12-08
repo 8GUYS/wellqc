@@ -25,7 +25,7 @@ export function clearUserLocalData(options?: { keepActiveUserId?: boolean }): vo
 }
 
 // Shared in-flight /api/auth/me deduplicator (Item 14)
-let inflightMePromise: Promise<Response> | null = null;
+let inflightMePromise: Promise<unknown | null> | null = null;
 let lastMePayload: { ts: number; data: unknown } | null = null;
 const ME_CACHE_TTL_MS = 2000;
 
@@ -41,15 +41,20 @@ export async function fetchMe<T = { user?: Record<string, unknown> }>(): Promise
     return lastMePayload.data as T;
   }
   if (!inflightMePromise) {
-    inflightMePromise = fetch("/api/auth/me", { cache: "no-store" }).finally(() => {
-      inflightMePromise = null;
-    });
+    inflightMePromise = fetch("/api/auth/me", { cache: "no-store" })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const data = await res.json();
+        lastMePayload = { ts: Date.now(), data };
+        return data;
+      })
+      .catch(() => null)
+      .finally(() => {
+        inflightMePromise = null;
+      });
   }
-  const res = await inflightMePromise;
-  if (!res.ok) return null;
-  const data = (await res.json()) as T;
-  lastMePayload = { ts: Date.now(), data };
-  return data;
+  const data = await inflightMePromise;
+  return (data as T) ?? null;
 }
 
 // Placeholder values emitted by legacy backend defaults (Item 13)
@@ -60,6 +65,7 @@ const PLACEHOLDER_VALUES = new Set([
   "unassigned field",
   "uploaded field",
   "uploaded wells",
+  "uploaded wells basin",
   "standard field",
   "standard operator",
   "operator unspecified",

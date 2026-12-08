@@ -189,7 +189,7 @@ const CLEANING_METHODS: Record<TargetProblemType, CleaningMethod[]> = {
     {
       id: "REMOVE",
       name: "Remove",
-      description: "Sets the impossible reading to null (-999.25)",
+      description: "Sets the out-of-range reading to null (-999.25)",
       recommended: false,
     },
     {
@@ -231,7 +231,7 @@ function getProblemDisplayName(type: TargetProblemType): string {
     case "DUPLICATE_DEPTH":
       return "DUPLICATE_DEPTH";
     case "IMPOSSIBLE_VALUE":
-      return "IMPOSSIBLE_VALUE";
+      return "Outside physical limits";
     case "NULL_CLUSTER":
       return "NULL_CLUSTER";
     case "EXTREME_SPIKE":
@@ -1576,7 +1576,7 @@ export default function QAEngineWorkspace() {
           </div>
 
           <div className="text-right text-[11px] font-mono text-slate-400 max-w-xl leading-relaxed self-start md:self-auto">
-            <span className="text-slate-300 font-bold">Targeted wireline problems:</span> Duplicate depths (the same depth appears twice) • Impossible values (a reading that cannot physically be true) • Null clusters (a stretch of missing readings) • Extreme spikes (one reading far away from the readings next to it).
+            <span className="text-slate-300 font-bold">Targeted wireline problems:</span> Duplicate depths (the same depth appears twice) • Outside physical limits (a reading outside expected physical bounds) • Null clusters (a stretch of missing readings) • Extreme spikes (one reading far away from the readings next to it).
           </div>
         </header>
 
@@ -1851,7 +1851,7 @@ export default function QAEngineWorkspace() {
                 : "bg-wellqc-dark text-slate-300 border-wellqc-border hover:border-slate-600"
                 }`}
             >
-              Impossible values ({counts.imp})
+              Outside physical limits ({counts.imp})
             </button>
             <button
               type="button"
@@ -2519,7 +2519,7 @@ export default function QAEngineWorkspace() {
                   </div>
 
                   <div className="p-3.5 rounded-xl bg-wellqc-dark border border-wellqc-border space-y-1">
-                    <span className="text-[11px] font-mono text-slate-400 uppercase">Impossible values</span>
+                    <span className="text-[11px] font-mono text-slate-400 uppercase">Outside physical limits</span>
                     <div className="text-2xl font-black font-mono text-amber-400">
                       {(repairResult.verificationReport?.outliersRemovedCount ?? 0) +
                         (repairResult.verificationReport?.outliersClippedCount ?? 0) +

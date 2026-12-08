@@ -526,9 +526,9 @@ def repair_anomalies(
     audit_cert_id = f"WQC-CERT-{secrets.token_hex(4).upper()}"
     parts = []
     if report.outliersRemovedCount:
-        parts.append(f"{report.outliersRemovedCount} impossible values nulled")
+        parts.append(f"{report.outliersRemovedCount} values outside physical limits nulled")
     if getattr(report, "outliersClippedCount", 0):
-        parts.append(f"{report.outliersClippedCount} impossible values clipped")
+        parts.append(f"{report.outliersClippedCount} values outside physical limits clipped")
     if getattr(report, "outlierRowsDeletedCount", 0):
         parts.append(f"{report.outlierRowsDeletedCount} rows deleted ({report.goodReadingsLostInDeletedRows} readings lost)")
     if report.spikesDespikedCount:

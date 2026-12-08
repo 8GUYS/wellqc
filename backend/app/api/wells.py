@@ -43,7 +43,7 @@ from backend.app.services.comparison import compare_two_wells, WellComparisonRes
 import threading as _threading
 import asyncio as _asyncio
 from backend.app.services.outbound_webhook import fire_event as _fire_event
-from backend.app.services.standardiser import standardise_mnemonic
+from backend.app.services.standardiser import STANDARD_CURVES, standardise_mnemonic
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -94,7 +94,8 @@ def _extract_curve_summaries(
                         continue
                     mnem = str(cs.get("mnemonic") or "")
                     mnem_up = mnem.strip().upper()
-                    std_mnem = str(cs.get("standardMnemonic") or "UNKNOWN")
+                    raw_std = str(cs.get("standardMnemonic") or "").strip().upper()
+                    std_mnem = raw_std if raw_std in STANDARD_CURVES else "UNKNOWN"
                     cs_anoms = cs.get("anomalies") or anoms_by_curve.get(mnem_up) or []
                     enriched.append({
                         "mnemonic": mnem,

@@ -13,6 +13,8 @@ import {
   Lock,
 } from "lucide-react";
 import { standardiseMnemonic } from "@/lib/las/standardiser";
+import { anomalyLabel } from "@/lib/anomaly-labels";
+import { fetchMe } from "@/lib/user-local-data";
 import { PaystackUpgradeModal } from "@/components/payments/paystack-upgrade-modal";
 
 interface LogDataTableProps {
@@ -64,15 +66,13 @@ export function WellLogDataTable({
     let active = true;
     async function checkAuth() {
       try {
-        const res = await fetch("/api/auth/me", { cache: "no-store" });
-        if (res.ok) {
-          const { user } = await res.json();
-          if (active && user) {
-            setIsFreeTier(
-              (user.tier || "FREE").toUpperCase() === "FREE" &&
-              (user.role || "").toUpperCase() !== "ADMIN"
-            );
-          }
+        const data = await fetchMe<{ user?: { tier?: string; role?: string } }>();
+        const user = data?.user;
+        if (active && user) {
+          setIsFreeTier(
+            (user.tier || "FREE").toUpperCase() === "FREE" &&
+            (user.role || "").toUpperCase() !== "ADMIN"
+          );
         }
       } catch {}
     }
@@ -434,7 +434,7 @@ export function WellLogDataTable({
                             title={rowAnomalies.map((a) => `${a.curveMnemonic}: ${a.description}`).join(" | ")}
                           >
                             <AlertTriangle className="w-3 h-3 text-amber-400" />
-                            <span>{rowAnomalies[0].anomalyType.replace(/_/g, " ")}</span>
+                            <span>{anomalyLabel(rowAnomalies[0].anomalyType)}</span>
                           </span>
                         ) : (
                           <span className="text-slate-600 text-[10px]">—</span>

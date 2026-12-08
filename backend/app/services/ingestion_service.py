@@ -207,7 +207,7 @@ def commit_las_file_transaction(
         depthUnit=depth_unit,
         rawHeader=parsed.rawHeader,
         rawContent=None,  # Will be set below after R2 upload attempt
-        curveCount=len(parsed.curves),
+        curveCount=len(parsed.curves) + (1 if parsed.depthCurve else 0),
         pointCount=parsed.totalPoints,
         status="PROCESSED",
         uploadedById=user.id,

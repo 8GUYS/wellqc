@@ -18,7 +18,7 @@ def infer_basin(location: Optional[str], field_name: str) -> str:
         return "North Sea Basin"
     if "GULF" in haystack or "GOM" in haystack:
         return "Gulf of Mexico"
-    return "Uploaded Wells Basin"
+    return ""
 
 
 def convert_depth_to_feet(depth: float, unit: str) -> float:

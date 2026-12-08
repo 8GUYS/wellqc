@@ -1,11 +1,18 @@
 "use client";
 
-import { use, useEffect, useState, useMemo } from "react";
+import { use, useEffect, useState, useMemo, useRef } from "react";
 import dynamic from "next/dynamic";
 import { AppShell } from "@/components/layout/app-shell";
 import { useCurrentUser } from "@/components/layout/user-context";
 import Link from "next/link";
 import { WellDetailResponse } from "@/lib/api-types";
+import {
+  formatWellMetadata,
+  GRADE_BADGE_CLASSES,
+  GRADE_DOT_CLASSES,
+  GRADE_LABELS,
+  normalizeQualityGrade,
+} from "@/lib/user-local-data";
 import { ParsedLAS } from "@/lib/las/parser";
 import { QualityAnalysisResult, QualityAnomaly } from "@/lib/las/quality-engine";
 import { AIAnalysisOutput } from "@/lib/las/ai-analyzer";
@@ -43,7 +50,8 @@ function WellDetailContent({ id }: { id: string }) {
   const [detail, setDetail] = useState<WellDetailResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
-  const [targetLogDepth, setTargetLogDepth] = useState<number | null>(null);
+  const [targetLogDepth, setTargetLogDepth] = useState<{ depth: number; at: number } | null>(null);
+  const viewerSectionRef = useRef<HTMLElement | null>(null);
   const [activeTab, setActiveTab] = useState<"viewer" | "curves" | "anomalies" | "headers" | "raw">(() => {
     if (typeof window !== "undefined") {
       try {
@@ -263,27 +271,49 @@ function WellDetailContent({ id }: { id: string }) {
 
         {well && parsedLAS && qaResult && aiOutput && (
           <>
-            {/* Top Well Dossier Header */}
-            <div className="bg-wellqc-panel border border-wellqc-border p-6 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-xl">
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-3">
-                  <span className={`w-3.5 h-3.5 rounded-full ${well.qualityScore >= 75 ? "bg-emerald-400" : "bg-amber-400"}`} />
-                  <h1 className="text-2xl font-black text-white font-mono">{well.name}</h1>
-                  <span className={`px-2.5 py-0.5 rounded text-xs font-mono font-bold ${
-                    well.qualityScore >= 90 ? "badge-excellent" :
-                    well.qualityScore >= 75 ? "badge-good" :
-                    well.qualityScore >= 50 ? "badge-poor" : "badge-critical"
-                  }`}>
-                    {well.qualityScore} / 100 {well.qualityGrade}
-                  </span>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                    Saved in Database ✓
-                  </span>
-                </div>
-                <p className="text-xs text-wellqc-muted font-mono">
-                  API/UWI: <span className="text-white">{well.apiNo || "N/A"}</span> | Operator: <span className="text-white">{well.operatorName}</span> | Field: <span className="text-white">{well.fieldName}</span> | Basin: <span className="text-white">{well.basin}</span>
-                </p>
-              </div>
+            {/* Top Well Dossier Header (Items 13 & 37: grade-based colours & formatWellMetadata) */}
+            {(() => {
+              const headerGrade = normalizeQualityGrade(well.qualityGrade);
+              const opMeta = formatWellMetadata(well.operatorName);
+              const fldMeta = formatWellMetadata(well.fieldName);
+              const basinMeta = formatWellMetadata(well.basin);
+              return (
+                <div className="bg-wellqc-panel border border-wellqc-border p-6 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-xl">
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className={`w-3.5 h-3.5 rounded-full ${GRADE_DOT_CLASSES[headerGrade]}`} aria-hidden="true" />
+                      <h1 className="text-2xl font-black text-white font-mono">{well.name}</h1>
+                      <span className={`px-2.5 py-0.5 rounded text-xs font-mono font-bold border ${GRADE_BADGE_CLASSES[headerGrade]}`}>
+                        {headerGrade !== "NOT_GRADED" && typeof well.qualityScore === "number"
+                          ? `${Math.round(well.qualityScore)} / 100 ${GRADE_LABELS[headerGrade]}`
+                          : GRADE_LABELS[headerGrade]}
+                      </span>
+                      <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                        Saved in Database ✓
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-400 font-mono flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span>
+                        API/UWI: <span className={well.apiNo ? "text-white" : "text-slate-400 italic"}>{well.apiNo || "Not in file"}</span>
+                      </span>
+                      <span aria-hidden="true">|</span>
+                      <span>
+                        Operator: <span className={opMeta.isMissing ? "text-slate-400 italic" : "text-white"}>{opMeta.text}</span>
+                      </span>
+                      <span aria-hidden="true">|</span>
+                      <span>
+                        Field: <span className={fldMeta.isMissing ? "text-slate-400 italic" : "text-white"}>{fldMeta.text}</span>
+                      </span>
+                      {!basinMeta.isMissing && (
+                        <>
+                          <span aria-hidden="true">|</span>
+                          <span>
+                            Basin: <span className="text-white">{basinMeta.text}</span>
+                          </span>
+                        </>
+                      )}
+                    </p>
+                  </div>
 
               {/* Action Toolbar */}
               <div className="flex flex-wrap items-center gap-2.5">
@@ -329,7 +359,9 @@ function WellDetailContent({ id }: { id: string }) {
                   <span>Compliance Reports</span>
                 </Link>
               </div>
-            </div>
+                </div>
+              );
+            })()}
 
             {/* Core Subsurface Spec Cards (Items 35 & 36: Log Curves & "Not in file" for missing coords/KB) */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -368,6 +400,7 @@ function WellDetailContent({ id }: { id: string }) {
 
             {/* Tabbed Detailed Analysis Inspector */}
             <section
+              ref={viewerSectionRef}
               aria-label="Detailed Analysis Tabs"
               className="bg-wellqc-panel border border-wellqc-border rounded-2xl shadow-xl"
             >
@@ -445,11 +478,17 @@ function WellDetailContent({ id }: { id: string }) {
                 {activeTab === "viewer" && (
                   hasCurves ? (
                     <WellLogViewer
+                      wellId={well.id}
                       wellName={well.name}
                       depthUnit={detail.depthUnit || well.depthUnit || "FT"}
                       startDepth={detail.startDepth ?? detail.curvesData.depth[0] ?? 0}
                       stopDepth={detail.stopDepth ?? detail.curvesData.depth[detail.curvesData.depth.length - 1] ?? well.tdFt}
-                      curvesData={detail.curvesData as { depth: number[]; curves: Record<string, number[]> }}
+                      stepDepth={detail.stepDepth ?? null}
+                      nullValue={detail.nullValue ?? null}
+                      nullIntervals={detail.nullIntervals}
+                      headerMeta={detail.headerSections?.wellMeta}
+                      curveInfo={detail.curveInfo}
+                      curvesData={detail.curvesData}
                       anomalies={detail.anomalies || []}
                       initialTargetDepth={targetLogDepth}
                       onUpgradeRequest={() => setUpgradeModalOpen(true)}
@@ -480,8 +519,11 @@ function WellDetailContent({ id }: { id: string }) {
                     anomalies={qaResult.anomalies as unknown as QualityAnomaly[]}
                     wellId={well.id}
                     onShowInLog={(depth) => {
-                      setTargetLogDepth(depth);
+                      setTargetLogDepth({ depth, at: Date.now() });
                       setActiveTab("viewer");
+                      window.requestAnimationFrame(() => {
+                        viewerSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                      });
                     }}
                   />
                 )}

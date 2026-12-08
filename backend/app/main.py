@@ -171,6 +171,65 @@ async def lifespan(app: FastAPI):
             conn.execute(text('ALTER TABLE "ClientInvite" ADD COLUMN IF NOT EXISTS "organizationId" TEXT REFERENCES "Organization"("id") ON DELETE SET NULL;'))
             conn.execute(text('CREATE INDEX IF NOT EXISTS "ClientInvite_organizationId_idx" ON "ClientInvite"("organizationId");'))
 
+            # Item 6: Backfill LASFile.curveCount to count log curves only (excluding depth)
+            conn.execute(
+                text(
+                    """
+                    UPDATE "LASFile"
+                    SET "curveCount" = (
+                        SELECT COUNT(*) FROM "Curve" WHERE "Curve"."lasFileId" = "LASFile"."id"
+                    )
+                    WHERE EXISTS (
+                        SELECT 1 FROM "Curve" WHERE "Curve"."lasFileId" = "LASFile"."id"
+                    )
+                    AND "curveCount" <> (
+                        SELECT COUNT(*) FROM "Curve" WHERE "Curve"."lasFileId" = "LASFile"."id"
+                    );
+                    """
+                )
+            )
+
+            # Item 54: Rewrite legacy "Physically impossible value" wording in stored anomalies & reports
+            conn.execute(
+                text(
+                    """
+                    UPDATE "Anomaly"
+                    SET "description" = REPLACE(
+                        REPLACE("description", 'Physically impossible value ', ''),
+                        '(expected ', 'is outside physical limits ('
+                    )
+                    WHERE "description" LIKE '%Physically impossible value%';
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    UPDATE "QualityReport"
+                    SET "aiSummary" = REPLACE(
+                        REPLACE("aiSummary", 'physically impossible', 'outside physical limits'),
+                        'Physically impossible', 'Outside physical limits'
+                    )
+                    WHERE "aiSummary" ILIKE '%physically impossible%';
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    UPDATE "QualityReport"
+                    SET "reportJson" = REPLACE(
+                        REPLACE(
+                            REPLACE("reportJson", 'Physically impossible value ', ''),
+                            '(expected ', 'is outside physical limits ('
+                        ),
+                        'physically impossible', 'outside physical limits'
+                    )
+                    WHERE "reportJson" ILIKE '%physically impossible%';
+                    """
+                )
+            )
+
         logger.info("Database schema compatibility check completed successfully.")
     except Exception as e:
         logger.exception(f"Database schema check failure on startup: {e}")

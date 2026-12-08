@@ -8,7 +8,34 @@ from typing import Any, Dict, List
 import re
 
 
-_LAS_LINE_RE = re.compile(r"^\s*([^.\s]+)\s*\.\s*([^\s:]*)\s*(.*?)\s*:\s*(.*)$")
+# Strict LAS 2.0/3.0 rule (Item 31):
+# Unit is the non-space text immediately after the first dot. If a space follows the dot, unit is empty.
+def _parse_las_header_line(raw_line: str):
+    dot_idx = raw_line.find(".")
+    if dot_idx == -1:
+        return None
+    mnem = raw_line[:dot_idx].strip()
+    if not mnem or " " in mnem:
+        return None
+    after_dot = raw_line[dot_idx + 1 :]
+    colon_idx = after_dot.rfind(":")
+    if colon_idx == -1:
+        val_part = after_dot
+        desc = ""
+    else:
+        val_part = after_dot[:colon_idx]
+        desc = after_dot[colon_idx + 1 :].strip()
+
+    # Unit starts right at index 0 of after_dot (no leading spaces!) up to the first whitespace
+    if val_part and not val_part[0].isspace():
+        parts = val_part.split(None, 1)
+        unit = parts[0].strip()
+        val = parts[1].strip() if len(parts) > 1 else ""
+    else:
+        unit = ""
+        val = val_part.strip()
+
+    return mnem, unit, val, desc
 
 
 def parse_header_sections(raw_header: str) -> Dict[str, Any]:
@@ -39,13 +66,10 @@ def parse_header_sections(raw_header: str) -> Dict[str, Any]:
         if section not in ("WELL", "CURVE"):
             continue
 
-        m = _LAS_LINE_RE.match(raw_line)
-        if not m:
+        parsed_line = _parse_las_header_line(raw_line)
+        if not parsed_line:
             continue
-        mnem = m.group(1).strip()
-        unit = m.group(2).strip()
-        val = m.group(3).strip()
-        desc = m.group(4).strip()
+        mnem, unit, val, desc = parsed_line
 
         if section == "WELL":
             well_lines.append({

@@ -246,7 +246,7 @@ def build_las_file_string(las: ParsedLAS, qa: QualityAnalysisResult, report: Ver
         "~WELL INFORMATION",
         f"# Cleaned & Repaired by WellQC Enterprise Engine on {now_iso}",
         f"# Verification Audit: Initial Score {report.originalQualityScore}% ({report.originalGrade}) -> Cleaned Score {report.cleanedQualityScore}% ({report.cleanedGrade})",
-        f"# Outliers Nulled: {report.outliersRemovedCount} | Outliers Clipped: {report.outliersClippedCount} | Rows Deleted (impossible values): {report.outlierRowsDeletedCount} | Spikes Despiked: {report.spikesDespikedCount} | Units Standardized: {report.unitsConvertedCount} | Imputed Values: {report.nullsImputedCount}",
+        f"# Outliers Nulled: {report.outliersRemovedCount} | Outliers Clipped: {report.outliersClippedCount} | Rows Deleted (outside physical limits): {report.outlierRowsDeletedCount} | Spikes Despiked: {report.spikesDespikedCount} | Units Standardized: {report.unitsConvertedCount} | Imputed Values: {report.nullsImputedCount}",
     ]
     if report.imputedByCurve:
         listing = ", ".join(f"{k}={v}" for k, v in report.imputedByCurve.items())
@@ -514,7 +514,7 @@ def clean_las_log_data(
             cleaned[name] = cleaned[name][alive]
             cleaner_nulled[name] = cleaner_nulled[name][alive]
         notes.append(
-            f"{rows_deleted} row(s) were deleted because of an impossible value; "
+            f"{rows_deleted} row(s) were deleted because of a value outside physical limits; "
             f"{good_lost} good reading(s) on other curves were removed with them. "
             "The depth column now has a gap at each deleted row."
         )

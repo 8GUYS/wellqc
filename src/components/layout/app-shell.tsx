@@ -14,7 +14,7 @@ import {
 import { Sidebar } from "@/components/ui/sidebar";
 import { Header } from "@/components/ui/header";
 import { AppUser, UserContext } from "@/components/layout/user-context";
-import { clearUserLocalData, resetMeCache } from "@/lib/user-local-data";
+import { clearUserLocalData, fetchMe, resetMeCache } from "@/lib/user-local-data";
 
 const DashboardTour = dynamic(
   () => import("@/components/dashboard/dashboard-tour").then((mod) => mod.DashboardTour),
@@ -32,14 +32,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let active = true;
 
-    async function loadUser() {
+    async function loadUser(forceRefresh = false) {
       try {
-        const response = await fetch("/api/auth/me", { cache: "no-store" });
-        if (!response.ok) {
+        if (forceRefresh) resetMeCache();
+        const meData = await fetchMe<{ user?: AppUser & { ndaAcceptedAt?: string | null; freeChecksUsed?: number } }>();
+        if (!meData?.user) {
           if (active) router.replace("/login");
           return;
         }
-        const { user } = await response.json();
+        const user = meData.user;
         if (!active) return;
 
         // Option A: NDA Gatekeeper Enforcement
@@ -68,11 +69,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         // Multi-tenant isolation: if a different account is active, clear all per-user browser storage
         try {
+          const activeUserId = user.id || "";
           const lastUserId = localStorage.getItem("wellqc_active_user_id");
-          if (lastUserId && lastUserId !== user.id) {
+          if (lastUserId && activeUserId && lastUserId !== activeUserId) {
             clearUserLocalData({ keepActiveUserId: true });
           }
-          localStorage.setItem("wellqc_active_user_id", user.id);
+          if (activeUserId) {
+            localStorage.setItem("wellqc_active_user_id", activeUserId);
+          }
         } catch { }
 
         const resolvedAvatar = user.avatarUrl || "";
@@ -100,7 +104,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     loadUser();
 
     function handleUserUpdated() {
-      loadUser();
+      void loadUser(true);
     }
 
     window.addEventListener("wellqc_user_updated", handleUserUpdated);

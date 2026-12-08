@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { WellLogDataTable } from "./log-data-table";
 import { STANDARD_CURVES, standardiseMnemonic } from "@/lib/las/standardiser";
+import { anomalyLabel } from "@/lib/anomaly-labels";
 
 const Borehole3DViewer = dynamic(
   () => import("./borehole-3d-viewer").then((mod) => mod.Borehole3DViewer),
@@ -36,11 +37,29 @@ const Borehole3DViewer = dynamic(
   }
 );
 
+interface CustomCurveScale {
+  minVal: number;
+  maxVal: number;
+  isLogScale: boolean;
+}
+
 interface LogViewerProps {
+  wellId?: string;
   wellName: string;
   depthUnit: string;
   startDepth: number;
   stopDepth: number;
+  stepDepth?: number | null;
+  nullValue?: number | null;
+  nullIntervals?: Record<string, Array<{ depthStart: number; depthEnd: number; count: number }>>;
+  headerMeta?: Record<string, string>;
+  curveInfo?: Array<{
+    mnemonic: string;
+    standardMnemonic: string;
+    unit: string;
+    description: string;
+    label: string;
+  }>;
   curvesData: {
     depth: number[];
     curves: Record<string, number[]>;
@@ -58,7 +77,7 @@ interface LogViewerProps {
   layoutMode?: "GRAPH" | "SPLIT" | "TABLE" | "VIEW_3D";
   onLayoutModeChange?: (mode: "GRAPH" | "SPLIT" | "TABLE" | "VIEW_3D") => void;
   initialSelectedCurves?: string[];
-  initialTargetDepth?: number | null;
+  initialTargetDepth?: { depth: number; at: number } | null;
   isFreeTier?: boolean;
   onUpgradeRequest?: () => void;
 }
@@ -66,12 +85,19 @@ interface LogViewerProps {
 interface CurveMeta {
   key: string;
   mnemonic: string;
+  standardMnemonic: string;
+  label: string;
   name: string;
+  description: string;
   unit: string;
   category: string;
   minVal: number;
   maxVal: number;
+  defaultMinVal: number;
+  defaultMaxVal: number;
+  defaultIsLogScale: boolean;
   isLogScale: boolean;
+  isCustomScale: boolean;
   colorDark: string;
   colorPaper: string;
   ticks: number[];
@@ -114,16 +140,32 @@ function getCurveColor(category: string, standardMnemonic: string, index: number
   return DEFAULT_CURVE_PALETTE[index % DEFAULT_CURVE_PALETTE.length];
 }
 
-// Compute statistics and extents from valid, non-sentinel curve series values
-function computeSeriesExtents(series: number[]): { min: number; max: number; hasData: boolean } {
+// Item 22: Count a value as missing ONLY if blank, NaN, or equal to the file's declared NULL value.
+// Never use fixed -999.25 / -9999 / -999 checks so real negative values (e.g. SP -1,050.5) draw intact.
+export function isMissingValue(val: number | null | undefined, fileNullValue?: number | null): boolean {
+  if (val === null || val === undefined || typeof val !== "number" || Number.isNaN(val) || !Number.isFinite(val)) {
+    return true;
+  }
+  if (fileNullValue !== null && fileNullValue !== undefined && Number.isFinite(fileNullValue)) {
+    return Math.abs(val - fileNullValue) < 1e-6;
+  }
+  return false;
+}
+
+// Compute statistics and extents from valid, non-missing curve series values
+function computeSeriesExtents(
+  series: (number | null | undefined)[],
+  fileNullValue?: number | null
+): { min: number; max: number; hasData: boolean } {
   let min = Infinity;
   let max = -Infinity;
   let count = 0;
   for (let i = 0; i < series.length; i++) {
     const v = series[i];
-    if (v !== -999.25 && v !== -9999 && v !== -999 && !isNaN(v) && v !== null && v !== undefined) {
-      if (v < min) min = v;
-      if (v > max) max = v;
+    if (!isMissingValue(v, fileNullValue)) {
+      const num = v as number;
+      if (num < min) min = num;
+      if (num > max) max = num;
       count++;
     }
   }
@@ -138,18 +180,9 @@ function getDefaultSelectedCurves(available: string[]): string[] {
   return [...available];
 }
 
-// Helper to detect null or missing values in well log series
-export function isNullOrGap(val: number | null | undefined): boolean {
-  return (
-    val === null ||
-    val === undefined ||
-    isNaN(val) ||
-    !isFinite(val) ||
-    val === -999.25 ||
-    val === -9999 ||
-    val === -999 ||
-    val <= -999
-  );
+// Legacy export kept for backwards compatibility
+export function isNullOrGap(val: number | null | undefined, fileNullValue?: number | null): boolean {
+  return isMissingValue(val, fileNullValue);
 }
 
 // Binary search with nearest-neighbor snapping for accurate depth coordinate mapping
@@ -169,10 +202,16 @@ function findDepthIndex(target: number, arr: number[]): number {
 }
 
 export function WellLogViewer({
+  wellId,
   wellName,
   depthUnit,
   startDepth,
   stopDepth,
+  stepDepth = null,
+  nullValue = null,
+  nullIntervals,
+  headerMeta,
+  curveInfo,
   curvesData,
   anomalies = [],
   initialLayoutMode = "GRAPH",
@@ -180,6 +219,7 @@ export function WellLogViewer({
   layoutMode: externalLayoutMode,
   onLayoutModeChange,
   initialSelectedCurves,
+  initialTargetDepth = null,
   isFreeTier: _isFreeTier = false,
   onUpgradeRequest: _onUpgradeRequest,
 }: LogViewerProps) {
@@ -188,8 +228,28 @@ export function WellLogViewer({
   );
   const [viewMode] = useState<"CLASSIC_PAPER" | "DARK_MODERN">(initialViewMode);
   const [zoomLevel, setZoomLevel] = useState(1);
-  const [selectedDepth, setSelectedDepth] = useState<number | null>(null);
+  const [selectedDepth, setSelectedDepth] = useState<number | null>(
+    initialTargetDepth?.depth ?? null
+  );
   const [scrollTop, setScrollTop] = useState(0);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+
+  // Custom user scales per well & curve persisted in browser storage (Item 21)
+  const scaleStorageKey = wellId ? `wellqc:scales:${wellId}` : `wellqc:scales:${wellName}`;
+  const [customScales, setCustomScales] = useState<Record<string, CustomCurveScale>>(() => {
+    if (typeof window === "undefined") return {};
+    try {
+      const raw = localStorage.getItem(scaleStorageKey);
+      return raw ? (JSON.parse(raw) as Record<string, CustomCurveScale>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [editingScaleKey, setEditingScaleKey] = useState<string | null>(null);
+  const [scaleDraftLeft, setScaleDraftLeft] = useState("");
+  const [scaleDraftRight, setScaleDraftRight] = useState("");
+  const [scaleDraftLog, setScaleDraftLog] = useState(false);
+  const [scaleDraftError, setScaleDraftError] = useState("");
 
   // Live Wireline Hover & Depth Inspection State
   const [hoverDepth, setHoverDepth] = useState<number | null>(null);
@@ -273,136 +333,184 @@ export function WellLogViewer({
     initialSelectedCurves && initialSelectedCurves.length > 0 ? initialSelectedCurves : null
   );
 
-  // Derived active curve keys: uses user selection (filtered to current valid curves) or smart default
+  // Item 55: Always preserve the file's ~CURVE order regardless of ticking order
   const selectedCurveKeys = useMemo(() => {
     if (userSelectedCurves !== null) {
-      const valid = userSelectedCurves.filter((k) => allCurveKeys.includes(k));
-      if (valid.length > 0) return valid;
       if (userSelectedCurves.length === 0) return [];
+      const selectedSet = new Set(userSelectedCurves);
+      const ordered = allCurveKeys.filter((k) => selectedSet.has(k));
+      if (ordered.length > 0) return ordered;
     }
     return getDefaultSelectedCurves(allCurveKeys);
   }, [userSelectedCurves, allCurveKeys]);
 
-  // Compute rich metadata (ranges, log/linear scale, units, colors, ticks) for all available curves
+  const curveInfoMap = useMemo(() => {
+    const m: Record<string, NonNullable<LogViewerProps["curveInfo"]>[number]> = {};
+    for (const ci of curveInfo || []) {
+      m[ci.mnemonic] = ci;
+      m[ci.mnemonic.toUpperCase()] = ci;
+    }
+    return m;
+  }, [curveInfo]);
+
+  // Item 21 & 53: Dictionary scales from STANDARD_CURVES; log scale ONLY for resistivity or unrecognised curves
   const curveMetaMap = useMemo(() => {
     const map: Record<string, CurveMeta> = {};
     allCurveKeys.forEach((key, index) => {
-      const std = standardiseMnemonic(key);
+      const ci = curveInfoMap[key] || curveInfoMap[key.toUpperCase()];
+      const std = standardiseMnemonic(key, ci?.unit);
+      const stdKey = (ci?.standardMnemonic && ci.standardMnemonic !== "UNKNOWN" ? ci.standardMnemonic : std.standardMnemonic).toUpperCase();
+      const stdDef = STANDARD_CURVES[stdKey];
       const series = curvesData.curves[key] || [];
-      const ext = computeSeriesExtents(series);
-      const stdDef = STANDARD_CURVES[std.standardMnemonic];
+      const ext = computeSeriesExtents(series, nullValue);
 
-      const isResistivity =
-        std.standardMnemonic === "RT" ||
-        std.category === "RESISTIVITY" ||
-        (ext.hasData && ext.min > 0 && ext.max / ext.min >= 100);
+      const isKnownCurve = Boolean(stdDef);
+      const isKnownResistivity =
+        stdKey === "RT" ||
+        stdKey === "RM" ||
+        stdKey === "RXO" ||
+        stdKey === "MSFL" ||
+        stdKey === "LLS" ||
+        stdDef?.category === "RESISTIVITY" ||
+        std.category === "RESISTIVITY";
 
-      let minVal = 0;
-      let maxVal = 100;
+      let defaultMinVal = 0;
+      let defaultMaxVal = 100;
+      let defaultIsLogScale = false;
 
-      if (isResistivity) {
-        minVal = 0.2;
-        maxVal = 2000;
-      } else if (std.standardMnemonic === "GR" || std.category === "GAMMA") {
-        minVal = 0;
-        maxVal = 150;
-      } else if (std.standardMnemonic === "RHOB" || std.category === "DENSITY") {
-        minVal = 1.65;
-        maxVal = 2.65;
-      } else if (std.standardMnemonic === "NPHI" || std.category === "POROSITY") {
-        minVal = 0;
-        maxVal = 0.6;
-      } else if (std.standardMnemonic === "DT" || std.category === "SONIC") {
-        minVal = 40;
-        maxVal = 240;
-      } else if (std.standardMnemonic === "CALI" || std.category === "CALIPER") {
-        minVal = 6;
-        maxVal = 16;
-      } else if (std.standardMnemonic === "PEF") {
-        minVal = 0;
-        maxVal = 10;
-      } else if (std.standardMnemonic === "SP" || std.category === "POTENTIAL") {
-        minVal = -150;
-        maxVal = 50;
-      } else if (stdDef?.minPhysical !== undefined && stdDef?.maxPhysical !== undefined) {
-        minVal = stdDef.minPhysical;
-        maxVal = stdDef.maxPhysical;
+      if (isKnownResistivity) {
+        defaultMinVal = 0.2;
+        defaultMaxVal = 2000;
+        defaultIsLogScale = true;
+      } else if (isKnownCurve && stdDef) {
+        defaultMinVal = stdDef.minPhysical;
+        defaultMaxVal = stdDef.maxPhysical;
+        defaultIsLogScale = false;
       } else if (ext.hasData) {
-        minVal = Math.floor(ext.min);
-        maxVal = Math.ceil(ext.max);
-        if (minVal === maxVal) maxVal = minVal + 10;
+        // Unrecognised curve: fit to its own readings; log scale only if spread >= 100 and strictly positive
+        defaultIsLogScale = ext.min > 0 && ext.max / ext.min >= 100;
+        defaultMinVal = defaultIsLogScale ? Math.max(0.01, ext.min) : Math.floor(ext.min * 100) / 100;
+        defaultMaxVal = Math.ceil(ext.max * 100) / 100;
+        if (defaultMinVal === defaultMaxVal) defaultMaxVal = defaultMinVal + 10;
       }
 
-      const isLogScale = isResistivity;
-      const isGamma = std.standardMnemonic === "GR" || std.category === "GAMMA";
-      const ticks = isLogScale
-        ? [0.2, 2, 20, 200, 2000]
-        : isGamma
-        ? [0, 100, 150]
-        : [
-            minVal,
-            Number(((minVal + maxVal) / 2).toFixed(minVal < 2 ? 2 : 0)),
-            maxVal,
-          ];
+      const custom = customScales[key];
+      const minVal = custom ? custom.minVal : defaultMinVal;
+      const maxVal = custom ? custom.maxVal : defaultMaxVal;
+      const isLogScale = custom ? custom.isLogScale : defaultIsLogScale;
 
-      const colors = getCurveColor(std.category, std.standardMnemonic, index);
+      const colors = getCurveColor(stdDef?.category || std.category, stdKey, index);
+      const displayLabel =
+        ci?.label ||
+        (isKnownCurve && stdKey !== key.toUpperCase() ? `${key} (${stdKey})` : key);
 
       map[key] = {
         key,
-        mnemonic: std.standardMnemonic !== "UNKN" ? std.standardMnemonic : key,
-        name: std.matchedName,
-        unit: std.standardUnit || "—",
-        category: std.category,
+        mnemonic: key,
+        standardMnemonic: isKnownCurve ? stdKey : "UNKNOWN",
+        label: displayLabel,
+        name: ci?.description || std.matchedName || key,
+        description: ci?.description || "",
+        unit: ci?.unit || stdDef?.standardUnit || std.standardUnit || "",
+        category: stdDef?.category || std.category,
         minVal,
         maxVal,
+        defaultMinVal,
+        defaultMaxVal,
+        defaultIsLogScale,
         isLogScale,
+        isCustomScale: Boolean(custom),
         colorDark: colors.dark,
         colorPaper: colors.paper,
-        ticks,
+        ticks: [minVal, maxVal],
       };
     });
     return map;
-  }, [allCurveKeys, curvesData.curves]);
+  }, [allCurveKeys, curvesData.curves, curveInfoMap, nullValue, customScales]);
 
-  // Missing gaps detector for any curve series
+  const openScaleEditor = (key: string) => {
+    const meta = curveMetaMap[key];
+    if (!meta) return;
+    setEditingScaleKey(key);
+    setScaleDraftLeft(String(meta.minVal));
+    setScaleDraftRight(String(meta.maxVal));
+    setScaleDraftLog(meta.isLogScale);
+    setScaleDraftError("");
+  };
+
+  const applyCustomScale = (key: string) => {
+    const left = Number(scaleDraftLeft.trim());
+    const right = Number(scaleDraftRight.trim());
+    if (!scaleDraftLeft.trim() || !scaleDraftRight.trim() || Number.isNaN(left) || Number.isNaN(right)) {
+      setScaleDraftError("Enter valid numbers for both ends.");
+      return;
+    }
+    if (left === right) {
+      setScaleDraftError("Left and right ends must be different.");
+      return;
+    }
+    if (scaleDraftLog && (left <= 0 || right <= 0)) {
+      setScaleDraftError("A log scale needs both ends above 0.");
+      return;
+    }
+    const next = {
+      ...customScales,
+      [key]: { minVal: left, maxVal: right, isLogScale: scaleDraftLog },
+    };
+    setCustomScales(next);
+    try {
+      localStorage.setItem(scaleStorageKey, JSON.stringify(next));
+    } catch {}
+    setEditingScaleKey(null);
+    setScaleDraftError("");
+  };
+
+  const resetCustomScale = (key: string) => {
+    const next = { ...customScales };
+    delete next[key];
+    setCustomScales(next);
+    try {
+      localStorage.setItem(scaleStorageKey, JSON.stringify(next));
+    } catch {}
+    setEditingScaleKey(null);
+    setScaleDraftError("");
+  };
+
+  // Item 22: Missing intervals from server nullIntervals (full raw file) or fallback scan with isMissingValue
   const getMissingGaps = useCallback(
-    (series: number[]) => {
-      const gaps: { startIdx: number; endIdx: number; startDepth: number; endDepth: number }[] = [];
+    (key: string, series: (number | null | undefined)[]) => {
+      const serverIntervals = nullIntervals?.[key];
+      if (Array.isArray(serverIntervals) && serverIntervals.length > 0) {
+        return serverIntervals.map((iv) => ({
+          startDepth: iv.depthStart,
+          endDepth: iv.depthEnd,
+          count: iv.count,
+        }));
+      }
+      const gaps: { startDepth: number; endDepth: number; count: number }[] = [];
       let inGap = false;
       let startIdx = -1;
 
       for (let i = 0; i <= series.length; i++) {
-        const val = series[i];
-        const isNull =
-          i === series.length ||
-          val === -999.25 ||
-          val === -9999 ||
-          val === -999 ||
-          isNaN(val) ||
-          val === null ||
-          val === undefined;
-
+        const isNull = i === series.length || isMissingValue(series[i], nullValue);
         if (isNull && !inGap && i < series.length) {
           inGap = true;
           startIdx = i;
         } else if (!isNull && inGap) {
           inGap = false;
-          if (i - startIdx >= 5) {
-            gaps.push({
-              startIdx,
-              endIdx: i - 1,
-              startDepth: depthArr[startIdx],
-              endDepth: depthArr[i - 1],
-            });
-          }
+          gaps.push({
+            startDepth: depthArr[startIdx],
+            endDepth: depthArr[i - 1],
+            count: i - startIdx,
+          });
         }
       }
       return gaps;
     },
-    [depthArr]
+    [depthArr, nullIntervals, nullValue]
   );
 
-  // Helper to map curve values to SVG X coordinates (normalized 0 to 100 width)
+  // Item 21: Map curve value to SVG X (0..100), supporting reversed scales (min > max draws high-to-low)
   const mapValueToX = (
     val: number,
     min: number,
@@ -410,16 +518,22 @@ export function WellLogViewer({
     trackWidth: number = 100,
     isLogScale: boolean = false
   ) => {
+    const reversed = min > max;
+    const lo = reversed ? max : min;
+    const hi = reversed ? min : max;
+    let frac = 0;
     if (isLogScale) {
-      const positiveMin = min > 0 ? min : 0.2;
-      const positiveMax = max > positiveMin ? max : 2000;
-      const safeVal = Math.max(positiveMin, Math.min(positiveMax, val <= 0 ? positiveMin : val));
-      const logMin = Math.log10(positiveMin);
-      const logMax = Math.log10(positiveMax);
-      return ((Math.log10(safeVal) - logMin) / (logMax - logMin)) * trackWidth;
+      const positiveLo = lo > 0 ? lo : 0.2;
+      const positiveHi = hi > positiveLo ? hi : 2000;
+      const safeVal = Math.max(positiveLo, Math.min(positiveHi, val <= 0 ? positiveLo : val));
+      const logLo = Math.log10(positiveLo);
+      const logHi = Math.log10(positiveHi);
+      frac = (Math.log10(safeVal) - logLo) / (logHi - logLo || 1);
+    } else {
+      const clamped = Math.max(lo, Math.min(hi, val));
+      frac = (clamped - lo) / (hi - lo || 1);
     }
-    const clamped = Math.max(min, Math.min(max, val));
-    return ((clamped - min) / (max - min)) * trackWidth;
+    return (reversed ? 1 - frac : frac) * trackWidth;
   };
 
   // Helper to map depth to Y coordinate (0 to canvasHeight)
@@ -462,40 +576,76 @@ export function WellLogViewer({
     [visStartDepth, visEndDepth]
   );
 
-  // Render SVG polyline points for a curve normalized to 0-100 width
+  // Item 28: When initialTargetDepth changes (e.g. "Show in log"), lock depth & scroll viewport to center it
+  useEffect(() => {
+    if (!initialTargetDepth || typeof initialTargetDepth.depth !== "number") return;
+    const d = initialTargetDepth.depth;
+    const y = mapDepthToY(d);
+    const targetScroll = Math.max(0, y - VIEWPORT_HEIGHT / 2);
+    const raf = window.requestAnimationFrame(() => {
+      setSelectedDepth(d);
+      if (viewportRef.current) {
+        viewportRef.current.scrollTop = targetScroll;
+        setScrollTop(targetScroll);
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [initialTargetDepth, mapDepthToY]);
+
+  // Item 22: Render segmented SVG path so the curve NEVER joins across a missing reading
   const renderSvgCurve = useCallback(
     (
-      series: number[],
+      series: (number | null | undefined)[],
       minVal: number,
       maxVal: number,
       trackWidth: number,
       isLogScale: boolean,
       startIdx: number,
       endIdx: number
-    ) => {
-      const points: string[] = [];
+    ): string => {
+      const parts: string[] = [];
+      let penDown = false;
       for (let idx = startIdx; idx <= endIdx && idx < series.length; idx++) {
         const val = series[idx];
-        if (val !== -999.25 && val !== -9999 && val !== -999 && !isNaN(val) && val !== null && val !== undefined) {
-          const x = mapValueToX(val, minVal, maxVal, trackWidth, isLogScale);
+        if (!isMissingValue(val, nullValue)) {
+          const x = mapValueToX(val as number, minVal, maxVal, trackWidth, isLogScale);
           const y = mapDepthToY(depthArr[idx]);
-          points.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+          parts.push(`${penDown ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`);
+          penDown = true;
+        } else {
+          penDown = false;
         }
       }
-      return points.join(" ");
+      return parts.join(" ");
     },
-    [depthArr, mapDepthToY]
+    [depthArr, mapDepthToY, nullValue]
   );
 
-  // Generate depth tick marks every 50 ft/m, filtered to visible window
-  const depthTicks: number[] = useMemo(() => {
-    const ticks: number[] = [];
-    const lo = Math.max(minDepth, visStartDepth - 50);
-    const hi = Math.min(maxDepth, visEndDepth + 50);
-    const startStep = Math.ceil(lo / 50) * 50;
-    for (let d = startStep; d <= hi; d += 50) ticks.push(d);
-    return ticks;
-  }, [minDepth, maxDepth, visStartDepth, visEndDepth]);
+  // Item 55: Real-depth printed-log grid lines — choose major label step from zoom so labels are >= 70px apart
+  const { depthTicks, minorDepthTicks } = useMemo(() => {
+    const pxPerUnit = (svgHeight - 60) / (depthSpan || 1);
+    const candidates = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+    const majorStep = candidates.find((s) => s * pxPerUnit >= 70) || 1000;
+    const minorStep = majorStep / 5;
+
+    const lo = Math.max(minDepth, visStartDepth - majorStep);
+    const hi = Math.min(maxDepth, visEndDepth + majorStep);
+    const majorStart = Math.ceil(lo / majorStep) * majorStep;
+    const major: number[] = [];
+    for (let d = majorStart; d <= hi + 1e-6; d += majorStep) {
+      major.push(Number(d.toFixed(4)));
+    }
+
+    const minorStart = Math.ceil(lo / minorStep) * minorStep;
+    const minor: number[] = [];
+    for (let d = minorStart; d <= hi + 1e-6; d += minorStep) {
+      const rounded = Number(d.toFixed(4));
+      if (Math.abs(rounded % majorStep) > 1e-4) {
+        minor.push(rounded);
+      }
+    }
+    return { depthTicks: major, minorDepthTicks: minor };
+  }, [svgHeight, depthSpan, minDepth, maxDepth, visStartDepth, visEndDepth]);
 
   // Filter anomalies visible in the current scroll window
   const visibleSpikeAnomalies = useMemo(
@@ -515,18 +665,25 @@ export function WellLogViewer({
           curveMetaMap[key] || {
             key,
             mnemonic: key,
+            standardMnemonic: "UNKNOWN",
+            label: key,
             name: key,
+            description: "",
             unit: "—",
             category: "OTHER",
             minVal: 0,
             maxVal: 100,
             isLogScale: false,
+            defaultMinVal: 0,
+            defaultMaxVal: 100,
+            defaultIsLogScale: false,
+            isCustomScale: false,
             colorDark: "#06b6d4",
             colorPaper: "#1d4ed8",
-            ticks: [0, 50, 100],
+            ticks: [0, 100],
           };
         const series = curvesData.curves[key] || [];
-        const gapsAll = getMissingGaps(series);
+        const gapsAll = getMissingGaps(key, series);
         const visibleGaps = gapsAll.filter((g) => overlapsVisible(g.startDepth, g.endDepth));
         const points = renderSvgCurve(
           series,
@@ -702,7 +859,7 @@ export function WellLogViewer({
     const currentDepth = depthArr[hoverSampleIdx] ?? hoverDepth;
     const curveReadings = selectedTracks.map((track) => {
       const val = track.series[hoverSampleIdx];
-      const isNull = isNullOrGap(val);
+      const isNull = isMissingValue(val, nullValue);
       const inGap = track.visibleGaps.find(
         (g) => currentDepth >= g.startDepth && currentDepth <= g.endDepth
       );
@@ -713,6 +870,7 @@ export function WellLogViewer({
       return {
         key: track.key,
         mnemonic: track.meta.mnemonic,
+        label: track.meta.label,
         name: track.meta.name,
         unit: track.meta.unit,
         val,
@@ -741,7 +899,7 @@ export function WellLogViewer({
       nullCount,
       anomaliesAtDepth,
     };
-  }, [hoverSampleIdx, hoverDepth, depthArr, selectedTracks, anomalies]);
+  }, [hoverSampleIdx, hoverDepth, depthArr, selectedTracks, anomalies, nullValue]);
 
   const renderTelemetryHudBar = () => {
     const isDark = viewMode === "DARK_MODERN";
@@ -759,7 +917,7 @@ export function WellLogViewer({
             <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-pulse shrink-0" />
             <span className="font-bold">Real-Time Wireline Telemetry:</span>
             <span className="text-slate-400 font-normal hidden sm:inline">
-              Hover cursor over any wireline curve to inspect live values, locate null intervals (-999.25), and audit anomalies.
+              Hover cursor over any wireline curve to inspect live values, locate missing intervals, and audit anomalies.
             </span>
           </div>
 
@@ -840,15 +998,15 @@ export function WellLogViewer({
                   className="w-2 h-2 rounded-full shrink-0"
                   style={{ backgroundColor: isDark ? r.colorDark : r.colorPaper }}
                 />
-                <span className="font-bold uppercase">{r.mnemonic}:</span>
+                <span className="font-bold uppercase">{r.label}:</span>
                 {r.isNull ? (
                   <span className="font-mono font-black text-red-400 flex items-center space-x-1">
                     <AlertTriangle className="w-3 h-3 text-red-400" />
-                    <span>NULL ({r.val !== undefined && r.val !== null ? r.val : "-999.25"})</span>
+                    <span>NO DATA{nullValue != null ? ` (NULL ${nullValue})` : ""}</span>
                   </span>
                 ) : (
                   <span className="font-mono font-extrabold text-cyan-400 dark:text-cyan-300">
-                    {r.val.toFixed(2)} <span className="text-[10px] text-slate-400">{r.unit}</span>
+                    {String(r.val)}
                   </span>
                 )}
               </div>
@@ -866,7 +1024,7 @@ export function WellLogViewer({
           ) : hoverTelemetry.anomaliesAtDepth.length > 0 ? (
             <span className="px-2 py-1 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[11px] font-bold flex items-center space-x-1.5">
               <Activity className="w-3.5 h-3.5 text-amber-400" />
-              <span>{hoverTelemetry.anomaliesAtDepth[0].anomalyType.replace(/_/g, " ")}</span>
+              <span>{anomalyLabel(hoverTelemetry.anomaliesAtDepth[0].anomalyType)}</span>
             </span>
           ) : (
             <span className="px-2 py-1 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 text-[11px] font-bold flex items-center space-x-1 hidden lg:flex">
@@ -903,9 +1061,6 @@ export function WellLogViewer({
               {hoverTelemetry.depth.toFixed(2)} {depthUnit}
             </span>
           </div>
-          <span className="text-[10px] text-slate-400">
-            #{hoverTelemetry.sampleIdx + 1}
-          </span>
         </div>
 
         <div className="space-y-1">
@@ -916,34 +1071,26 @@ export function WellLogViewer({
                   className="w-2 h-2 rounded-full shrink-0"
                   style={{ backgroundColor: r.colorDark }}
                 />
-                <span className="font-bold text-slate-200 truncate">{r.mnemonic}:</span>
+                <span className="font-bold text-slate-200 truncate">{r.label}</span>
               </div>
 
               {r.isNull ? (
-                <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-400 font-black border border-red-500/40 text-[10px] animate-pulse flex items-center space-x-1">
-                  <AlertTriangle className="w-2.5 h-2.5 text-red-400" />
-                  <span>NULL ({r.val !== undefined && r.val !== null ? r.val : "-999.25"})</span>
+                <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 font-bold border border-red-500/40 text-[10px]">
+                  NO DATA{nullValue != null ? ` (NULL ${nullValue})` : ""}
                 </span>
               ) : (
                 <span className="font-bold text-cyan-300">
-                  {r.val.toFixed(2)} <span className="text-[10px] text-slate-400">{r.unit}</span>
+                  {String(r.val)}
                 </span>
               )}
             </div>
           ))}
         </div>
 
-        {hoverTelemetry.hasAnyNull && (
-          <div className="pt-1.5 border-t border-slate-800 text-[10px] text-amber-400 font-sans flex items-center space-x-1">
-            <AlertTriangle className="w-3 h-3 text-amber-400 shrink-0" />
-            <span>Missing petrophysical data (-999.25) at this depth</span>
-          </div>
-        )}
-
         {hoverTelemetry.anomaliesAtDepth.length > 0 && (
           <div className="pt-1.5 border-t border-slate-800 text-[10px] text-rose-400 font-sans flex items-center space-x-1">
             <Activity className="w-3 h-3 text-rose-400 shrink-0" />
-            <span>Anomaly: {hoverTelemetry.anomaliesAtDepth[0].anomalyType.replace(/_/g, " ")}</span>
+            <span>{anomalyLabel(hoverTelemetry.anomaliesAtDepth[0].anomalyType)}</span>
           </div>
         )}
       </div>
@@ -955,108 +1102,224 @@ export function WellLogViewer({
     const paneHeight = Math.min(svgHeight, VIEWPORT_HEIGHT);
 
     if (viewMode === "CLASSIC_PAPER") {
-      const isMultiTrack = selectedTracks.length > 3;
-      const depthColWidth = 96;
-      const singleTrackWidth = 200;
-      const totalLogWidth = isMultiTrack
-        ? depthColWidth + selectedTracks.length * singleTrackWidth
-        : 680;
+      // Build real-facts-only well metadata items from ~WELL header (Item 19)
+      const headerFactItems: { label: string; value: string }[] = [];
+      if (headerMeta?.field) headerFactItems.push({ label: "Field", value: headerMeta.field });
+      if (headerMeta?.company) headerFactItems.push({ label: "Company", value: headerMeta.company });
+      if (headerMeta?.serviceCompany) headerFactItems.push({ label: "Service company", value: headerMeta.serviceCompany });
+      if (headerMeta?.location) headerFactItems.push({ label: "Location", value: headerMeta.location });
+      if (headerMeta?.uwi) headerFactItems.push({ label: "UWI", value: headerMeta.uwi });
+      if (headerMeta?.logDate) headerFactItems.push({ label: "Log date", value: headerMeta.logDate });
+
+      const isCrowded = selectedTracks.length > 10;
 
       return (
         <div className="bg-white text-black p-4 border border-slate-300 rounded-xl shadow-xl overflow-hidden select-none font-sans">
-          {/* Plain Fact-Only Log Header (Item 19: zero invented Log Code / Scale / Field) */}
-          <div className="border-b border-slate-300 mb-2 pb-2 flex flex-col md:flex-row md:items-center justify-between gap-2 text-slate-900">
-            <div>
+          {/* Plain Fact-Only Log Header (Item 19: real ~WELL facts, zero invented Log Code / Scale / Field) */}
+          <div className="border-b border-slate-300 mb-2 pb-2 flex flex-col md:flex-row md:items-start justify-between gap-2 text-slate-900">
+            <div className="space-y-1 min-w-0">
               <h2 className="text-base md:text-lg font-extrabold tracking-tight font-mono">
                 {wellName}
               </h2>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-slate-600">
+              {headerFactItems.length > 0 && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-sans text-slate-700">
+                  {headerFactItems.map((item) => (
+                    <span key={item.label}>
+                      <span className="text-slate-500">{item.label}:</span>{" "}
+                      <span className="font-semibold text-slate-900">{item.value}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono text-slate-600">
                 <span>Interval: {minDepth} – {maxDepth} {depthUnit}</span>
+                {stepDepth != null && (
+                  <>
+                    <span>&bull;</span>
+                    <span>Step: {stepDepth} {depthUnit}</span>
+                  </>
+                )}
                 <span>&bull;</span>
-                <span>{curvesData.depth.length.toLocaleString()} samples</span>
+                <span>Readings: {totalPoints.toLocaleString()}</span>
+                {nullValue != null && (
+                  <>
+                    <span>&bull;</span>
+                    <span>NULL: {nullValue}</span>
+                  </>
+                )}
                 <span>&bull;</span>
-                <span>Curves: {selectedTracks.length} of {Object.keys(curvesData.curves || {}).length} shown</span>
+                <span>Curves shown: {selectedTracks.length} of {allCurveKeys.length}</span>
               </div>
             </div>
-            <div className="text-right text-[11px] font-mono text-slate-600">
+            <div className="text-right text-[11px] font-mono text-slate-600 shrink-0">
               Zoom {Math.round(zoomLevel * 100)}%
             </div>
           </div>
 
-          {/* Unified Scroll Viewport: Depth scrolls vertically, tracks share screen width */}
+          {/* Unified Scroll Viewport: Depth scrolls vertically, tracks share screen width (Item 55) */}
           <div
+            ref={viewportRef}
             onScroll={handleTrackScroll}
-            className="relative border border-slate-300 bg-white overflow-x-auto overflow-y-auto cursor-crosshair"
+            className="relative border border-slate-300 bg-white overflow-x-hidden overflow-y-auto cursor-crosshair"
             style={{ height: `${paneHeight + 115}px`, maxHeight: `${VIEWPORT_HEIGHT + 115}px` }}
           >
-            <div style={{ minWidth: isMultiTrack ? `${totalLogWidth}px` : "100%", width: isMultiTrack ? "max-content" : "100%" }}>
-              {/* Log Track Header Box — sticky top-0 z-40 so scrolled log content always slides cleanly underneath */}
-              <div className="sticky top-0 z-40 flex border-b-2 border-black bg-white text-black font-sans font-bold text-center text-xs shadow-[0_2px_6px_rgba(0,0,0,0.08)]">
-                {/* Depth Header — sticky left-0 and top-0 z-50 so depth indicator is ALWAYS visible */}
-                <div className="sticky left-0 z-50 w-20 md:w-24 shrink-0 border-r-2 border-black p-2 flex flex-col justify-between bg-slate-100 shadow-[2px_0_4px_rgba(0,0,0,0.08)]">
-                  <div>Depth</div>
-                  <div className="text-sm font-black">{depthUnit.toLowerCase()}</div>
+            <div className="w-full">
+              {/* Log Track Header Box — sticky top-0 z-40 */}
+              <div className="sticky top-0 z-40 flex border-b-2 border-slate-800 bg-white text-black font-sans text-center text-xs shadow-[0_2px_6px_rgba(0,0,0,0.08)]">
+                {/* Depth Header — sticky left-0 and top-0 z-50 */}
+                <div className="sticky left-0 z-50 w-16 md:w-20 shrink-0 border-r-2 border-slate-800 px-1.5 py-2 flex flex-col justify-between bg-slate-100">
+                  <div className="text-[11px] font-bold text-slate-700">Depth</div>
+                  <div className="text-xs font-black font-mono text-slate-900">{depthUnit}</div>
                 </div>
 
-                {/* Dynamic Curve Track Headers */}
-                {selectedTracks.map((track, i) => (
-                  <div
-                    key={track.key}
-                    className={`${isMultiTrack ? "w-[200px] shrink-0" : "flex-1 min-w-[180px]"} border-r-2 border-black last:border-r-0 p-1 bg-white flex flex-col justify-between`}
-                  >
-                    <div className="flex items-center justify-between border-b border-black pb-0.5 text-xs">
-                      <span className="uppercase text-[11px] text-slate-700">TRACK {i + 1}</span>
-                      <div className="flex items-center space-x-1">
-                        {/* Inline Curve Switcher */}
-                        <select
-                          value={track.key}
-                          onChange={(e) => handleSwitchTrack(track.key, e.target.value)}
-                          className="bg-transparent text-[10px] font-mono font-bold cursor-pointer hover:bg-slate-100 rounded px-1 border-none focus:outline-none"
-                          title="Switch this track to another curve"
+                {/* Dynamic Curve Track Headers (Items 21 & 55: short, no TRACK n, clickable scale editor) */}
+                {selectedTracks.map((track) => {
+                  const isEditingThisScale = editingScaleKey === track.key;
+                  return (
+                    <div
+                      key={track.key}
+                      className="flex-1 min-w-0 border-r border-slate-300 last:border-r-0 px-1.5 py-1.5 bg-white flex flex-col justify-between relative"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span
+                          className="text-xs font-extrabold font-mono truncate"
+                          style={{ color: track.meta.colorPaper }}
+                          title={track.meta.description || track.meta.name}
                         >
-                          {allCurveKeys.map((k) => (
-                            <option key={k} value={k}>
-                              {k}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveTrack(track.key)}
-                          title={`Hide ${track.meta.mnemonic} track`}
-                          className="text-slate-400 hover:text-red-600 p-0.5 rounded text-[11px]"
-                        >
-                          ✕
-                        </button>
+                          {track.meta.label}
+                        </span>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <select
+                            value={track.key}
+                            onChange={(e) => handleSwitchTrack(track.key, e.target.value)}
+                            className="bg-transparent text-[10px] font-mono text-slate-500 hover:text-slate-900 cursor-pointer hover:bg-slate-100 rounded max-w-[34px] border-none focus:outline-none"
+                            title="Switch this track to another curve"
+                            aria-label={`Switch ${track.meta.label} track`}
+                          >
+                            {allCurveKeys.map((k) => (
+                              <option key={k} value={k}>
+                                {k}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveTrack(track.key)}
+                            title={`Hide ${track.meta.label} track`}
+                            className="text-slate-400 hover:text-red-600 px-0.5 rounded text-[11px] leading-none"
+                          >
+                            ✕
+                          </button>
+                        </div>
                       </div>
-                    </div>
 
-                    <div className="text-sm font-black truncate px-1 pt-0.5" style={{ color: track.meta.colorPaper }}>
-                      {track.meta.name.toUpperCase()}
-                    </div>
-                    <div className="text-xs font-mono" style={{ color: track.meta.colorPaper }}>
-                      {track.meta.mnemonic} ({track.meta.unit}) {track.meta.isLogScale ? "— Log Scale" : ""}
-                    </div>
+                      <div className="flex items-center justify-center gap-1 text-[10px] text-slate-500 font-mono truncate mt-0.5">
+                        <span className="truncate">{track.meta.unit}</span>
+                        {track.meta.isCustomScale && (
+                          <span className="text-[9px] text-cyan-700 bg-cyan-50 border border-cyan-200 px-1 rounded font-sans font-semibold shrink-0">
+                            your scale
+                          </span>
+                        )}
+                      </div>
 
-                    <div className="flex justify-between text-[11px] font-mono px-2 pt-1 border-t border-slate-300 mt-1">
-                      {track.meta.isLogScale ? (
-                        <>
-                          <span>0.2</span>
-                          <span>2</span>
-                          <span>20</span>
-                          <span>200</span>
-                          <span>2000</span>
-                        </>
-                      ) : (
-                        <>
-                          <span>{track.meta.ticks[0]}</span>
-                          <span>{track.meta.ticks[1]}</span>
-                          <span>{track.meta.ticks[2]}</span>
-                        </>
+                      {/* Clickable Two-End Scale Button (Item 21) */}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isEditingThisScale ? setEditingScaleKey(null) : openScaleEditor(track.key)
+                        }
+                        title="Click to edit track scale"
+                        className="mt-1 pt-1 border-t border-slate-200 flex items-center justify-between text-[10px] font-mono font-semibold text-slate-700 hover:text-cyan-700 hover:bg-slate-50 rounded px-0.5 transition-colors cursor-pointer"
+                      >
+                        <span className="truncate">{track.meta.minVal}</span>
+                        {track.meta.isLogScale && (
+                          <span className="text-[9px] text-slate-400 font-sans">log</span>
+                        )}
+                        <span className="truncate">{track.meta.maxVal}</span>
+                      </button>
+
+                      {/* Inline Scale Editor Popover (Item 21) */}
+                      {isEditingThisScale && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="absolute top-full left-1/2 -translate-x-1/2 mt-1 z-50 w-52 bg-white border border-slate-300 rounded-lg shadow-xl p-2.5 text-left font-sans text-slate-800 space-y-2"
+                        >
+                          <div className="flex items-center justify-between text-[11px] font-bold">
+                            <span>Edit {track.meta.label} scale</span>
+                            <button
+                              type="button"
+                              onClick={() => setEditingScaleKey(null)}
+                              className="text-slate-400 hover:text-slate-700"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <label className="text-[10px] text-slate-600">
+                              Left
+                              <input
+                                type="text"
+                                value={scaleDraftLeft}
+                                onChange={(e) => setScaleDraftLeft(e.target.value)}
+                                className="mt-0.5 w-full border border-slate-300 rounded px-1.5 py-1 text-xs font-mono text-slate-900 focus:outline-none focus:border-cyan-600"
+                              />
+                            </label>
+                            <label className="text-[10px] text-slate-600">
+                              Right
+                              <input
+                                type="text"
+                                value={scaleDraftRight}
+                                onChange={(e) => setScaleDraftRight(e.target.value)}
+                                className="mt-0.5 w-full border border-slate-300 rounded px-1.5 py-1 text-xs font-mono text-slate-900 focus:outline-none focus:border-cyan-600"
+                              />
+                            </label>
+                          </div>
+                          <label className="flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={scaleDraftLog}
+                              onChange={(e) => setScaleDraftLog(e.target.checked)}
+                              className="rounded border-slate-300"
+                            />
+                            <span>Logarithmic scale</span>
+                          </label>
+                          {scaleDraftError && (
+                            <p className="text-[10px] text-red-600 font-medium">{scaleDraftError}</p>
+                          )}
+                          <div className="flex items-center justify-between gap-1 pt-1">
+                            {track.meta.isCustomScale ? (
+                              <button
+                                type="button"
+                                onClick={() => resetCustomScale(track.key)}
+                                className="text-[10px] text-slate-600 hover:text-slate-900 underline"
+                              >
+                                Reset
+                              </button>
+                            ) : (
+                              <span />
+                            )}
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setEditingScaleKey(null)}
+                                className="px-2 py-1 text-[10px] rounded border border-slate-300 text-slate-600 hover:bg-slate-50"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => applyCustomScale(track.key)}
+                                className="px-2 py-1 text-[10px] rounded bg-cyan-600 text-white font-semibold hover:bg-cyan-700"
+                              >
+                                Apply
+                              </button>
+                            </div>
+                          </div>
+                        </div>
                       )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
 
                 {selectedTracks.length === 0 && (
                   <div className="flex-1 p-3 text-center text-slate-500 font-mono text-xs">
@@ -1065,7 +1328,7 @@ export function WellLogViewer({
                 )}
               </div>
 
-              {/* Main Log Grid Body (Windowed Rendering, isolated z-10 stacking context strictly below sticky z-40 header) */}
+              {/* Main Log Grid Body */}
               <div
                 onMouseMove={(e) => handleTrackMouseMove(e)}
                 onMouseLeave={handleTrackMouseLeave}
@@ -1075,176 +1338,179 @@ export function WellLogViewer({
                 className="relative z-10 overflow-hidden bg-white isolate"
                 style={{ height: `${svgHeight}px` }}
               >
-                {/* Background Graph Grid Pattern */}
-                <div
-                  className="absolute inset-0 pointer-events-none"
-                  style={{
-                    backgroundImage: `
-                      linear-gradient(to right, #cbd5e1 1px, transparent 1px),
-                      linear-gradient(to bottom, #94a3b8 1px, transparent 1px),
-                      linear-gradient(to bottom, #e2e8f0 1px, transparent 1px)
-                    `,
-                    backgroundSize: `16.66% 40px, 100% 40px, 100% 10px`,
-                  }}
-                />
+                {/* Real-Depth Horizontal Grid Lines (Item 55: tied to actual depth ticks) */}
+                <div className="absolute inset-0 pointer-events-none z-0">
+                  {minorDepthTicks.map((d) => (
+                    <div
+                      key={`minor-${d}`}
+                      className="absolute left-16 md:left-20 right-0 h-0 border-t border-slate-100"
+                      style={{ top: `${mapDepthToY(d)}px` }}
+                    />
+                  ))}
+                  {depthTicks.map((d) => (
+                    <div
+                      key={`major-${d}`}
+                      className="absolute left-16 md:left-20 right-0 h-0 border-t border-slate-300/80"
+                      style={{ top: `${mapDepthToY(d)}px` }}
+                    />
+                  ))}
+                </div>
 
-                {/* Selected Depth Marker Line */}
+                {/* Selected / Target Depth Marker Line (Item 28: exact hairline at target depth) */}
                 {selectedDepth !== null && selectedDepth >= minDepth && selectedDepth <= maxDepth && (
                   <div
-                    className="absolute left-0 right-0 border-b-2 border-cyan-500 z-30 pointer-events-none flex items-center justify-end pr-2"
-                    style={{ top: `${mapDepthToY(selectedDepth)}px` }}
-                  >
-                    <span className="bg-cyan-600 text-white text-[10px] font-mono font-bold px-1.5 py-0.5 rounded shadow">
-                      Target Depth: {selectedDepth.toFixed(1)} {depthUnit}
-                    </span>
-                  </div>
+                    className="absolute left-0 right-0 h-0 border-t-2 border-cyan-500 z-30 pointer-events-none"
+                    style={{ top: `${mapDepthToY(selectedDepth)}px`, transform: "translateY(-1px)" }}
+                  />
                 )}
 
-                {/* Hover Crosshair Guide Line spanning all tracks */}
+                {/* Hover Crosshair Guide Line spanning all tracks (Item 53 & 55: crisp 1px line, no box) */}
                 {hoverDepth !== null && (
                   <div
-                    className="absolute left-0 right-0 border-b-2 border-red-600/90 z-30 pointer-events-none flex items-center justify-between"
-                    style={{ top: `${mapDepthToY(hoverDepth)}px`, transform: "translateY(-50%)" }}
-                  >
-                    <div className="bg-red-600 text-white text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-r shadow-md flex items-center space-x-1.5">
-                      <Crosshair className="w-3 h-3 text-white" />
-                      <span>{hoverDepth.toFixed(2)} {depthUnit}</span>
-                      {hoverTelemetry?.hasAnyNull && (
-                        <span className="bg-amber-400 text-black px-1 rounded text-[9px] font-black uppercase">
-                          NULL DETECTED
-                        </span>
-                      )}
-                    </div>
-                  </div>
+                    className="absolute left-0 right-0 h-0 border-t border-red-600/85 z-30 pointer-events-none"
+                    style={{ top: `${mapDepthToY(hoverDepth)}px`, transform: "translateY(-1px)" }}
+                  />
                 )}
 
                 <div className="flex h-full relative z-10 font-sans">
-                  {/* Depth Column — sticky left-0 z-30 (no conflicting relative class) with solid background so scrolled curves never bleed through */}
-                  <div className="sticky left-0 z-30 w-20 md:w-24 shrink-0 border-r-2 border-black bg-slate-50 overflow-hidden shadow-[2px_0_6px_rgba(0,0,0,0.12)]">
+                  {/* Depth Column — sticky left-0 z-30 */}
+                  <div className="sticky left-0 z-30 w-16 md:w-20 shrink-0 border-r-2 border-slate-800 bg-slate-50 overflow-hidden">
                     {depthTicks.map((d) => {
                       const y = mapDepthToY(d);
                       return (
                         <div
                           key={d}
-                          className="absolute left-0 right-0 flex items-center justify-between px-2 text-xs font-mono font-bold text-black border-t border-black/40"
+                          className="absolute left-0 right-0 flex items-center justify-end pr-1.5 text-[11px] font-mono font-bold text-slate-800"
                           style={{ top: `${y}px`, transform: "translateY(-50%)" }}
                         >
-                          <span className="text-sm">{d}</span>
-                          <span className="text-[10px] text-slate-500">—</span>
+                          <span>{d}</span>
                         </div>
                       );
                     })}
+
+                    {/* Target depth label in depth column */}
+                    {selectedDepth !== null && selectedDepth >= minDepth && selectedDepth <= maxDepth && (
+                      <div
+                        className="absolute left-0.5 right-0.5 text-right pr-1 text-[10px] font-mono font-extrabold text-cyan-700 bg-cyan-50/95 border border-cyan-400 rounded px-0.5 z-40 pointer-events-none"
+                        style={{ top: `${mapDepthToY(selectedDepth)}px`, transform: "translateY(-50%)" }}
+                      >
+                        {selectedDepth.toFixed(1)}
+                      </div>
+                    )}
+
+                    {/* Hover depth label in depth column (Item 55: plain red text) */}
+                    {hoverDepth !== null && (
+                      <div
+                        className="absolute left-0 right-0 text-right pr-1.5 text-[10px] font-mono font-extrabold text-red-600 bg-slate-50/90 z-40 pointer-events-none"
+                        style={{ top: `${mapDepthToY(hoverDepth)}px`, transform: "translateY(-50%)" }}
+                      >
+                        {hoverDepth.toFixed(1)}
+                      </div>
+                    )}
                   </div>
 
-                  {/* Dynamic Curve Tracks */}
-                  {selectedTracks.map((track) => (
+                  {/* Dynamic Curve Tracks (Item 55: flex-1 min-w-0 share available width) */}
+                  {selectedTracks.map((track, trackIdx) => (
                     <div
                       key={track.key}
-                      className={`${isMultiTrack ? "w-[200px] shrink-0" : "flex-1 min-w-[180px]"} border-r-2 border-black last:border-r-0 relative overflow-hidden`}
+                      className="flex-1 min-w-0 border-r border-slate-300 last:border-r-0 relative overflow-hidden"
                     >
-                      {/* Logarithmic Decades Grid */}
-                      {track.meta.isLogScale && (
-                        <div className="absolute inset-0 pointer-events-none flex justify-between px-0">
-                          <div className="border-r border-red-200/60 h-full w-[25%]" />
-                          <div className="border-r border-red-200/60 h-full w-[25%]" />
-                          <div className="border-r border-red-200/60 h-full w-[25%]" />
-                          <div className="h-full w-[25%]" />
-                        </div>
-                      )}
+                      {/* Vertical Grid Lines */}
+                      <div className="absolute inset-0 pointer-events-none flex justify-between px-0">
+                        <div className="border-r border-slate-200/70 h-full w-[25%]" />
+                        <div className="border-r border-slate-200/70 h-full w-[25%]" />
+                        <div className="border-r border-slate-200/70 h-full w-[25%]" />
+                        <div className="h-full w-[25%]" />
+                      </div>
 
-                      {/* SVG Polyline with non-scaling stroke across width */}
+                      {/* Red NO DATA Bands (Item 22: visible even for thin gaps, right-edge marker, tooltip) */}
+                      {track.visibleGaps.map((gap, i) => {
+                        const topY = mapDepthToY(gap.startDepth);
+                        const botY = mapDepthToY(gap.endDepth);
+                        const h = Math.max(4, botY - topY);
+                        const nullTag = nullValue != null ? `NO DATA (NULL ${nullValue})` : "NO DATA";
+                        return (
+                          <div
+                            key={i}
+                            title={`${nullTag}: ${gap.startDepth} – ${gap.endDepth} ${depthUnit} (${gap.count} samples)`}
+                            className="absolute left-0 right-0 bg-red-500/15 border-y border-red-500/60 border-r-[3px] border-r-red-600 flex items-center justify-center z-20"
+                            style={{ top: `${topY}px`, height: `${h}px` }}
+                          >
+                            {h >= 16 && (
+                              <span className="text-[9px] font-mono font-bold text-red-700 bg-white/85 px-1 rounded truncate max-w-[92%]">
+                                {nullTag}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+
+                      {/* SVG Path with broken segments across gaps & 1.6px stroke (Items 22 & 53) */}
                       <svg
-                        className="w-full h-full overflow-hidden relative z-10"
+                        className="w-full h-full overflow-hidden relative z-10 pointer-events-none"
                         viewBox={`0 0 100 ${svgHeight}`}
                         preserveAspectRatio="none"
                       >
-                        <polyline
+                        <path
                           fill="none"
                           stroke={track.meta.colorPaper}
-                          strokeWidth="2.5"
+                          strokeWidth="1.6"
                           vectorEffect="non-scaling-stroke"
                           strokeLinejoin="round"
                           strokeLinecap="round"
-                          points={track.points}
+                          d={track.points}
                         />
-
-                        {/* Hover Point on Curve */}
-                        {hoverDepth !== null && (() => {
-                          const reading = hoverTelemetry?.readings.find((r) => r.key === track.key);
-                          if (!reading || reading.isNull || reading.val === undefined) return null;
-                          const x = mapValueToX(reading.val, track.meta.minVal, track.meta.maxVal, 100, track.meta.isLogScale);
-                          const y = mapDepthToY(hoverDepth);
-                          return (
-                            <circle
-                              cx={x}
-                              cy={y}
-                              r="4"
-                              fill={track.meta.colorPaper}
-                              stroke="#ffffff"
-                              strokeWidth="2"
-                              className="pointer-events-none"
-                            />
-                          );
-                        })()}
                       </svg>
 
-                      {/* Hover Value Badge & Explicit Null Value Callout on Line */}
+                      {/* Plain dark hover reading beside curve (Items 53 & 55: no pill box, raw value) */}
                       {hoverDepth !== null && (() => {
                         const reading = hoverTelemetry?.readings.find((r) => r.key === track.key);
                         if (!reading) return null;
                         const y = mapDepthToY(hoverDepth);
+                        const placeBelow = isCrowded && trackIdx % 2 === 1;
+                        const yOffset = placeBelow ? y + 4 : y - 15;
 
                         if (reading.isNull) {
                           return (
                             <div
-                              className="absolute left-1 right-1 bg-red-600 text-white border-2 border-black px-1.5 py-0.5 rounded shadow-lg text-[10px] font-black font-sans flex items-center justify-center space-x-1 z-30 pointer-events-none animate-pulse"
-                              style={{ top: `${y}px`, transform: "translateY(-50%)" }}
+                              className="absolute left-1 right-1 text-center font-mono font-bold text-[10px] text-red-700 z-30 pointer-events-none truncate"
+                              style={{
+                                top: `${yOffset}px`,
+                                textShadow: "0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff",
+                              }}
                             >
-                              <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                              <span className="truncate">
-                                ⚠️ NULL VALUE ({reading.val !== undefined && reading.val !== null ? reading.val : "-999.25"})
-                              </span>
+                              no data
                             </div>
                           );
                         }
 
-                        const x = mapValueToX(reading.val, track.meta.minVal, track.meta.maxVal, 100, track.meta.isLogScale);
+                        const x = mapValueToX(
+                          reading.val,
+                          track.meta.minVal,
+                          track.meta.maxVal,
+                          100,
+                          track.meta.isLogScale
+                        );
                         return (
                           <div
-                            className="absolute font-mono font-black text-[10px] px-1.5 py-0.5 rounded shadow z-30 pointer-events-none text-white whitespace-nowrap"
+                            className="absolute font-mono font-bold text-[10px] text-slate-900 z-30 pointer-events-none whitespace-nowrap"
                             style={{
-                              left: `${Math.min(75, Math.max(8, x))}%`,
-                              top: `${y - 20}px`,
-                              backgroundColor: track.meta.colorPaper,
+                              left: `${Math.min(72, Math.max(4, x))}%`,
+                              top: `${yOffset}px`,
+                              textShadow: "0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff",
                             }}
                           >
-                            {reading.val.toFixed(2)} {track.meta.unit}
+                            {String(reading.val)}
                           </div>
                         );
                       })()}
-
-                      {/* Missing Gaps Callouts */}
-                      {track.visibleGaps.map((gap, i) => {
-                        const topY = mapDepthToY(gap.startDepth);
-                        const botY = mapDepthToY(gap.endDepth);
-                        const h = Math.max(35, botY - topY);
-                        return (
-                          <div
-                            key={i}
-                            className="absolute left-2 right-2 border-2 border-black bg-white flex items-center justify-center font-black font-sans text-xs shadow-md z-20"
-                            style={{ top: `${topY}px`, height: `${h}px` }}
-                          >
-                            <span>MISSING GAP</span>
-                          </div>
-                        );
-                      })}
                     </div>
                   ))}
                 </div>
               </div>
             </div>
           </div>
-          <p className="text-[10px] text-slate-400 font-mono mt-1 px-1">
+          <p className="text-[10px] text-slate-500 font-mono mt-1 px-1">
             Showing depths {visStartDepth.toFixed(0)}–{visEndDepth.toFixed(0)} {depthUnit} · {selectedTracks.length} tracks active · {totalPoints.toLocaleString()} total samples
           </p>
         </div>
@@ -1293,7 +1559,7 @@ export function WellLogViewer({
                   } gap-4 font-mono`
             }
           >
-            {selectedTracks.map((track, i) => (
+            {selectedTracks.map((track) => (
               <div
                 key={track.key}
                 className={`${selectedTracks.length > 3 ? "w-80 shrink-0" : ""} bg-wellqc-panel border border-wellqc-border rounded-xl p-3`}
@@ -1305,7 +1571,7 @@ export function WellLogViewer({
                       style={{ backgroundColor: track.meta.colorDark }}
                     />
                     <span className="truncate text-white">
-                      TRACK {i + 1}: {track.meta.name.toUpperCase()} ({track.meta.mnemonic})
+                      {track.meta.label}
                     </span>
                   </div>
 
@@ -1333,7 +1599,7 @@ export function WellLogViewer({
                       type="button"
                       onClick={() => handleRemoveTrack(track.key)}
                       className="text-slate-500 hover:text-red-400 p-0.5 rounded transition-colors"
-                      title={`Hide ${track.meta.mnemonic} track`}
+                      title={`Hide ${track.meta.label} track`}
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -1364,50 +1630,44 @@ export function WellLogViewer({
                     {/* Synchronized Crosshair on Dark Track */}
                     {hoverDepth !== null && (
                       <div
-                        className="absolute left-0 right-0 border-b border-cyan-400/80 z-30 pointer-events-none flex items-center justify-between"
-                        style={{ top: `${mapDepthToY(hoverDepth)}px`, transform: "translateY(-50%)" }}
-                      >
-                        <div className="bg-cyan-500 text-slate-950 text-[9px] font-mono font-black px-1.5 py-0.5 rounded shadow flex items-center space-x-1">
-                          <Crosshair className="w-2.5 h-2.5" />
-                          <span>{hoverDepth.toFixed(1)} {depthUnit}</span>
-                        </div>
-                      </div>
+                        className="absolute left-0 right-0 h-0 border-t border-cyan-400/80 z-30 pointer-events-none"
+                        style={{ top: `${mapDepthToY(hoverDepth)}px`, transform: "translateY(-1px)" }}
+                      />
                     )}
 
+                    {/* Red NO DATA Bands */}
+                    {track.visibleGaps.map((gap, idx) => {
+                      const topY = mapDepthToY(gap.startDepth);
+                      const botY = mapDepthToY(gap.endDepth);
+                      const h = Math.max(4, botY - topY);
+                      const nullTag = nullValue != null ? `NO DATA (NULL ${nullValue})` : "NO DATA";
+                      return (
+                        <div
+                          key={idx}
+                          title={`${nullTag}: ${gap.startDepth} – ${gap.endDepth} ${depthUnit} (${gap.count} samples)`}
+                          className="absolute left-0 right-0 border-y border-red-500/60 border-r-[3px] border-r-red-500 bg-red-500/15 flex items-center justify-center font-bold font-mono text-[9px] text-red-300 z-20"
+                          style={{ top: `${topY}px`, height: `${h}px` }}
+                        >
+                          {h >= 16 && <span className="truncate px-1">{nullTag}</span>}
+                        </div>
+                      );
+                    })}
+
                     <svg
-                      className="w-full h-full overflow-hidden relative z-10"
+                      className="w-full h-full overflow-hidden relative z-10 pointer-events-none"
                       viewBox={`0 0 100 ${svgHeight}`}
                       preserveAspectRatio="none"
                     >
-                      <polyline
+                      <path
                         fill="none"
                         stroke={track.meta.colorDark}
-                        strokeWidth="2"
+                        strokeWidth="1.6"
                         vectorEffect="non-scaling-stroke"
-                        points={track.points}
+                        d={track.points}
                       />
-
-                      {/* Hover Point on Curve */}
-                      {hoverDepth !== null && (() => {
-                        const reading = hoverTelemetry?.readings.find((r) => r.key === track.key);
-                        if (!reading || reading.isNull || reading.val === undefined) return null;
-                        const x = mapValueToX(reading.val, track.meta.minVal, track.meta.maxVal, 100, track.meta.isLogScale);
-                        const y = mapDepthToY(hoverDepth);
-                        return (
-                          <circle
-                            cx={x}
-                            cy={y}
-                            r="4"
-                            fill={track.meta.colorDark}
-                            stroke="#030712"
-                            strokeWidth="1.5"
-                            className="pointer-events-none"
-                          />
-                        );
-                      })()}
                     </svg>
 
-                    {/* Hover Value Badge & Explicit Null Value Callout on Dark Line */}
+                    {/* Hover Value Text on Dark Line */}
                     {hoverDepth !== null && (() => {
                       const reading = hoverTelemetry?.readings.find((r) => r.key === track.key);
                       if (!reading) return null;
@@ -1416,13 +1676,10 @@ export function WellLogViewer({
                       if (reading.isNull) {
                         return (
                           <div
-                            className="absolute left-2 right-2 bg-red-950/95 border border-red-500 text-red-200 px-2 py-1 rounded shadow-lg text-[10px] font-mono font-bold flex items-center justify-center space-x-1.5 z-30 pointer-events-none animate-pulse"
-                            style={{ top: `${y}px`, transform: "translateY(-50%)" }}
+                            className="absolute left-1 right-1 text-center text-red-300 text-[10px] font-mono font-bold z-30 pointer-events-none"
+                            style={{ top: `${y - 14}px` }}
                           >
-                            <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0" />
-                            <span className="truncate">
-                              NULL VALUE ({reading.val !== undefined && reading.val !== null ? reading.val : "-999.25"})
-                            </span>
+                            no data
                           </div>
                         );
                       }
@@ -1430,33 +1687,17 @@ export function WellLogViewer({
                       const x = mapValueToX(reading.val, track.meta.minVal, track.meta.maxVal, 100, track.meta.isLogScale);
                       return (
                         <div
-                          className="absolute font-mono font-black text-[10px] px-1.5 py-0.5 rounded shadow-lg z-30 pointer-events-none text-slate-950 whitespace-nowrap"
+                          className="absolute font-mono font-bold text-[10px] z-30 pointer-events-none text-white whitespace-nowrap"
                           style={{
-                            left: `${Math.min(75, Math.max(8, x))}%`,
-                            top: `${y - 22}px`,
-                            backgroundColor: track.meta.colorDark,
+                            left: `${Math.min(72, Math.max(4, x))}%`,
+                            top: `${y - 16}px`,
+                            textShadow: "0 0 4px #020617, 0 0 4px #020617",
                           }}
                         >
-                          {reading.val.toFixed(2)} {track.meta.unit}
+                          {String(reading.val)}
                         </div>
                       );
                     })()}
-
-                    {/* Missing Gaps */}
-                    {track.visibleGaps.map((gap, idx) => {
-                      const topY = mapDepthToY(gap.startDepth);
-                      const botY = mapDepthToY(gap.endDepth);
-                      const h = Math.max(30, botY - topY);
-                      return (
-                        <div
-                          key={idx}
-                          className="absolute left-2 right-2 border border-amber-500/40 bg-amber-500/10 rounded flex items-center justify-center font-bold font-mono text-[10px] text-amber-300 z-20"
-                          style={{ top: `${topY}px`, height: `${h}px` }}
-                        >
-                          <span>MISSING DATA GAP</span>
-                        </div>
-                      );
-                    })}
                   </div>
                 </div>
               </div>

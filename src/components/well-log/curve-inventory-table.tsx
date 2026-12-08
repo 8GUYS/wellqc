@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { CurveHealthSummary } from "@/lib/las/quality-engine";
 import { ParsedLAS } from "@/lib/las/parser";
+import { STANDARD_CURVES } from "@/lib/las/standardiser";
 import { anomalyLabel } from "@/lib/anomaly-labels";
 import {
   AlertOctagon,
@@ -70,9 +71,11 @@ export function CurveInventoryTable({
               anomalies.some((a) => String(a.severity).toUpperCase() === "WARNING");
 
             const rawDesc = (curve.description || curveMeta?.description || "").trim();
+            const stdUpper = (curve.standardMnemonic || "").trim().toUpperCase();
             const isUnknownStd =
-              !curve.standardMnemonic ||
-              curve.standardMnemonic.toUpperCase() === "UNKNOWN";
+              !stdUpper ||
+              stdUpper === "UNKNOWN" ||
+              !(stdUpper in STANDARD_CURVES);
 
             const statusBadgeClass = hasCritical
               ? "bg-rose-500/15 text-rose-300 border-rose-500/40"

@@ -25,6 +25,7 @@ import {
   Camera,
 } from "lucide-react";
 import { STANDARD_CURVES, standardiseMnemonic } from "@/lib/las/standardiser";
+import { anomalyLabel } from "@/lib/anomaly-labels";
 import { isValidSample } from "./petrophysical-fills";
 import {
   COLOR_PALETTES,
@@ -2119,7 +2120,7 @@ export function Borehole3DViewer({
                             ? "bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.85)]"
                             : "bg-amber-400 shadow-[0_0_5px_rgba(245,158,11,0.75)]"
                         }`}
-                        title={`Zoom to ${anom.anomalyType.replace(/_/g, " ")} (${anom.curveMnemonic}) @ ${anom.depthStart.toFixed(1)} ${depthUnit}`}
+                        title={`Zoom to ${anomalyLabel(anom.anomalyType)} (${anom.curveMnemonic}) @ ${anom.depthStart.toFixed(1)} ${depthUnit}`}
                       />
                     );
                   })}
@@ -2238,7 +2239,7 @@ export function Borehole3DViewer({
                     <div className="flex items-center justify-between gap-1 text-[9px] font-black uppercase">
                       <span className="flex items-center gap-1 truncate">
                         <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
-                        <span className="truncate">{anom.anomalyType.replace(/_/g, " ")}</span>
+                        <span className="truncate">{anomalyLabel(anom.anomalyType)}</span>
                       </span>
                       <span className="shrink-0 opacity-80">{anom.curveMnemonic}</span>
                     </div>
@@ -2742,7 +2743,7 @@ export function Borehole3DViewer({
                   <div className="pt-1.5 border-t border-slate-800 text-[10px] text-rose-300 flex items-center gap-1.5">
                     <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                     <span className="truncate">
-                      {sliceTelemetry.anomalies[0].anomalyType.replace(/_/g, " ")} (
+                      {anomalyLabel(sliceTelemetry.anomalies[0].anomalyType)} (
                       {sliceTelemetry.anomalies[0].curveMnemonic})
                     </span>
                   </div>

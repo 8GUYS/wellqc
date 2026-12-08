@@ -331,6 +331,59 @@ export function WellTable({
     };
   }, [loadWells, refreshTrigger]);
 
+  // Item 8: Directly verify the last-opened-well banner against the server by ID
+  // so deleted/updated wells are reconciled even when the user has >25 wells.
+  const persistedBannerId = activePersistedWell?.id || null;
+  useEffect(() => {
+    if (mode !== "library" || !persistedBannerId || !currentUser?.id) return;
+    let cancelled = false;
+    async function verifyBannerWell() {
+      try {
+        const res = await fetch(`/api/wells/${encodeURIComponent(persistedBannerId!)}`, {
+          cache: "no-store",
+        });
+        if (cancelled) return;
+        if (res.status === 404 || res.status === 403) {
+          clearPersistedBanner();
+          return;
+        }
+        if (!res.ok) return;
+        const payload = await res.json();
+        const w = payload?.well as WellListItem | undefined;
+        if (!w || cancelled) return;
+        setPersistedWell((prev) => {
+          if (!prev || prev.id !== w.id) return prev;
+          const updated: PersistedInspectedWell = {
+            ...prev,
+            userId: currentUser?.id,
+            name: w.name,
+            apiNo: w.apiNo,
+            fileName: w.latestLasFileName || prev.fileName,
+            score: typeof w.qualityScore === "number" ? Math.round(w.qualityScore) : undefined,
+            grade: w.qualityGrade || "NOT_GRADED",
+            operator: w.operatorName,
+            field: w.fieldName,
+            depthUnit: payload.depthUnit || w.depthUnit || "FT",
+            tdFt: payload.stopDepth ?? w.stopDepth ?? w.tdFt,
+            startDepth: payload.startDepth ?? w.startDepth,
+            stopDepth: payload.stopDepth ?? w.stopDepth,
+            curveCount: w.curveCount,
+          };
+          try {
+            localStorage.setItem("wellqc_last_inspected_well", JSON.stringify(updated));
+          } catch {}
+          return updated;
+        });
+      } catch {
+        // Ignore transient network errors
+      }
+    }
+    void verifyBannerWell();
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, persistedBannerId, currentUser?.id, clearPersistedBanner]);
+
   const handleSelectActiveWell = (well: WellListItem) => {
     if (!currentUser?.id) return;
     try {
@@ -806,13 +859,13 @@ export function WellTable({
                       </button>
                     )}
                   </th>
-                  <th className="p-3.5 min-w-[220px]">Well Asset &amp; File</th>
-                  <th className="p-3.5 min-w-[140px]">Operator &amp; Field</th>
-                  <th className="p-3.5 min-w-[140px]">Depth Interval</th>
-                  <th className="p-3.5 min-w-[120px]">Curves / Points</th>
-                  <th className="p-3.5 min-w-[120px]">Quality Score</th>
-                  <th className="p-3.5 min-w-[130px]">Last Uploaded</th>
-                  <th className="p-3.5 text-right min-w-[240px] sticky right-0 bg-wellqc-card/95 backdrop-blur-md z-10 shadow-[-8px_0_12px_-4px_rgba(0,0,0,0.5)]">
+                  <th className="p-3 min-w-[190px]">Well Asset &amp; File</th>
+                  <th className="p-3 min-w-[130px]">Operator &amp; Field</th>
+                  <th className="p-3 min-w-[130px]">Depth Interval</th>
+                  <th className="p-3 min-w-[105px]">Curves / Points</th>
+                  <th className="p-3 min-w-[125px]">Last Uploaded</th>
+                  <th className="p-3 min-w-[115px]">Quality Score</th>
+                  <th className="p-3 text-right min-w-[155px] sticky right-0 bg-wellqc-card/95 backdrop-blur-md z-10 shadow-[-8px_0_12px_-4px_rgba(0,0,0,0.5)]">
                     Actions
                   </th>
                 </tr>
@@ -930,24 +983,11 @@ export function WellTable({
                         </div>
                       </td>
 
-                      <td className="p-3.5 whitespace-nowrap">
-                        <div className="flex items-center space-x-2">
-                          <span
-                            className={`px-2 py-0.5 rounded text-[11px] font-bold font-mono border ${GRADE_BADGE_CLASSES[grade]}`}
-                          >
-                            {score !== null && grade !== "NOT_GRADED" ? `${score}/100` : "—"}
-                          </span>
-                          <span className="text-[10px] text-slate-400 uppercase font-mono">
-                            {GRADE_LABELS[grade]}
-                          </span>
-                        </div>
-                      </td>
-
-                      <td className="p-3.5 whitespace-nowrap">
+                      <td className="p-3 whitespace-nowrap">
                         <div className="flex items-center space-x-1.5 text-xs">
                           <User className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
                           <span
-                            className={`truncate max-w-[115px] ${
+                            className={`truncate max-w-[110px] ${
                               uploaderMeta.isMissing ? "text-slate-400 italic" : "text-slate-200"
                             }`}
                           >
@@ -959,15 +999,29 @@ export function WellTable({
                         </div>
                       </td>
 
-                      <td className="p-3.5 text-right whitespace-nowrap sticky right-0 bg-wellqc-panel/95 backdrop-blur-md z-10 shadow-[-8px_0_12px_-4px_rgba(0,0,0,0.5)]">
-                        <div className="flex items-center justify-end space-x-1.5">
+                      <td className="p-3 whitespace-nowrap">
+                        <div className="flex items-center space-x-1.5">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[11px] font-bold font-mono border ${GRADE_BADGE_CLASSES[grade]}`}
+                          >
+                            {score !== null && grade !== "NOT_GRADED" ? `${score}/100` : "—"}
+                          </span>
+                          <span className="text-[10px] text-slate-400 uppercase font-mono">
+                            {GRADE_LABELS[grade]}
+                          </span>
+                        </div>
+                      </td>
+
+                      <td className="p-3 text-right whitespace-nowrap sticky right-0 bg-wellqc-panel/95 backdrop-blur-md z-10 shadow-[-8px_0_12px_-4px_rgba(0,0,0,0.5)]">
+                        <div className="flex items-center justify-end space-x-1">
                           <Link
                             href={`/wells/${well.id}`}
                             onClick={() => handleSelectActiveWell(well)}
-                            className="px-2.5 py-1.5 rounded-lg bg-wellqc-card hover:bg-cyan-500/20 text-slate-200 hover:text-cyan-300 border border-wellqc-border hover:border-cyan-500/40 text-[11px] font-bold transition-colors flex items-center space-x-1 shadow-sm"
+                            className="p-1.5 rounded-lg bg-wellqc-card hover:bg-cyan-500/20 text-cyan-300 border border-wellqc-border hover:border-cyan-500/40 transition-colors"
+                            title="Inspect well dossier & log viewer"
+                            aria-label={`Inspect well ${well.name}`}
                           >
-                            <Eye className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
-                            <span>Inspect</span>
+                            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
                           </Link>
 
                           {isFreeTier ? (
@@ -977,25 +1031,24 @@ export function WellTable({
                                 setTargetUpgradeWellId(well.id);
                                 setUpgradeModalOpen(true);
                               }}
-                              className="px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-all flex items-center space-x-1.5 shadow-sm bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/30 cursor-pointer"
+                              className="p-1.5 rounded-lg border transition-all bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/30 cursor-pointer"
+                              title="QA Engine (Pro required)"
+                              aria-label={`Upgrade to open QA Engine for ${well.name}`}
                             >
-                              <Lock className="w-3 h-3 text-amber-400" aria-hidden="true" />
-                              <span>QA Engine</span>
-                              <span className="px-1 py-0.2 rounded text-[9px] bg-amber-500/20 border border-amber-500/40">
-                                PRO
-                              </span>
+                              <Lock className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
                           ) : (
                             <Link
                               href={`/qa-engine?wellId=${encodeURIComponent(well.id)}`}
-                              className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-all flex items-center space-x-1 shadow-sm ${
+                              className={`p-1.5 rounded-lg border transition-all ${
                                 hasCurves
                                   ? "bg-purple-500/10 hover:bg-purple-500/25 text-purple-300 border-purple-500/30"
                                   : "bg-slate-800/60 text-slate-400 border-slate-700/60"
                               }`}
+                              title="Repair in QA Engine"
+                              aria-label={`Open QA Engine for ${well.name}`}
                             >
-                              <Sparkles className="w-3.5 h-3.5 text-purple-400" aria-hidden="true" />
-                              <span>QA Engine</span>
+                              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
                             </Link>
                           )}
 

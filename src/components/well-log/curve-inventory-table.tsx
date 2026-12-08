@@ -1,13 +1,25 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { CurveHealthSummary } from "@/lib/las/quality-engine";
 import { ParsedLAS } from "@/lib/las/parser";
-import { CheckCircle2, ChevronDown, ChevronRight, Lock } from "lucide-react";
+import { anomalyLabel } from "@/lib/anomaly-labels";
+import {
+  AlertOctagon,
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Lock,
+} from "lucide-react";
+
+type EnrichedCurveSummary = CurveHealthSummary & { description?: string };
 
 interface CurveInventoryTableProps {
-  curveSummaries: CurveHealthSummary[];
+  curveSummaries: EnrichedCurveSummary[];
   parsedLAS?: ParsedLAS | null;
+  wellId?: string;
   onSelectCurveForTrack?: (mnemonic: string, track: 1 | 2 | 3) => void;
   isFreeTier?: boolean;
   onUpgradeRequest?: () => void;
@@ -16,6 +28,7 @@ interface CurveInventoryTableProps {
 export function CurveInventoryTable({
   curveSummaries,
   parsedLAS,
+  wellId,
   onSelectCurveForTrack,
   isFreeTier = false,
   onUpgradeRequest,
@@ -47,7 +60,27 @@ export function CurveInventoryTable({
             const rowKey = `${curve.mnemonic}-${idx}`;
             const curveMeta = parsedLAS?.curves.find((c) => c.mnemonic === curve.mnemonic);
             const isExpanded = Boolean(expandedRows[rowKey]);
-            const hasAnomalies = curve.anomalies && curve.anomalies.length > 0;
+            const anomalies = curve.anomalies || [];
+            const hasAnomalies = anomalies.length > 0;
+            const hasCritical =
+              curve.status === "CRITICAL" ||
+              anomalies.some((a) => String(a.severity).toUpperCase() === "CRITICAL");
+            const hasWarning =
+              curve.status === "POOR" ||
+              anomalies.some((a) => String(a.severity).toUpperCase() === "WARNING");
+
+            const rawDesc = (curve.description || curveMeta?.description || "").trim();
+            const isUnknownStd =
+              !curve.standardMnemonic ||
+              curve.standardMnemonic.toUpperCase() === "UNKNOWN";
+
+            const statusBadgeClass = hasCritical
+              ? "bg-rose-500/15 text-rose-300 border-rose-500/40"
+              : hasWarning
+                ? "bg-amber-500/15 text-amber-300 border-amber-500/40"
+                : curve.status === "GOOD"
+                  ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/40"
+                  : "bg-emerald-500/15 text-emerald-300 border-emerald-500/40";
 
             return (
               <React.Fragment key={rowKey}>
@@ -58,142 +91,169 @@ export function CurveInventoryTable({
                         <button
                           type="button"
                           onClick={() => toggleRow(rowKey)}
-                          className="p-0.5 rounded text-slate-400 hover:text-white"
+                          className="p-0.5 rounded text-slate-400 hover:text-white cursor-pointer"
                           title="Toggle anomaly details"
+                          aria-label={`Toggle anomalies for ${curve.mnemonic}`}
+                          aria-expanded={isExpanded}
                         >
                           {isExpanded ? (
-                            <ChevronDown className="w-3.5 h-3.5 text-amber-400" />
+                            <ChevronDown className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
                           ) : (
-                            <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                            <ChevronRight className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
                           )}
                         </button>
                       ) : (
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span className="w-4 inline-block" aria-hidden="true" />
                       )}
+
+                      {hasCritical ? (
+                        <AlertOctagon className="w-3.5 h-3.5 text-rose-400 shrink-0" aria-hidden="true" />
+                      ) : hasWarning ? (
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+                      )}
+
                       <span className="font-bold text-white">{curve.mnemonic}</span>
                     </div>
                   </td>
-                  <td className="py-3 px-4 text-cyan-300 font-semibold">{curve.standardMnemonic}</td>
-                  <td className="py-3 px-4 text-slate-300 max-w-xs truncate">
-                    {curveMeta?.description || "Curve channel"}
-                  </td>
-                  <td className="py-3 px-4 text-slate-400">{curve.unit || "—"}</td>
-                  <td className="py-3 px-4 text-slate-400">
-                    {curve.nullCount.toLocaleString()} / {curve.totalPoints.toLocaleString()}
-                  </td>
+
                   <td className="py-3 px-4">
-                    <span className={curve.nullPercentage > 20 ? "text-amber-400 font-bold" : "text-slate-300"}>
-                      {curve.nullPercentage.toFixed(1)}%
+                    {isUnknownStd ? (
+                      <div className="flex items-center space-x-2">
+                        <span className="text-slate-400 italic">Not standardised</span>
+                        <Link
+                          href={
+                            wellId
+                              ? `/standardisation?wellId=${encodeURIComponent(wellId)}`
+                              : "/standardisation"
+                          }
+                          className="px-2 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-[10px] font-bold transition-colors"
+                        >
+                          Map curve
+                        </Link>
+                      </div>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 font-bold">
+                        {curve.standardMnemonic}
+                      </span>
+                    )}
+                  </td>
+
+                  <td className="py-3 px-4 max-w-[240px]">
+                    {rawDesc ? (
+                      <span className="text-slate-200 truncate block" title={rawDesc}>
+                        {rawDesc}
+                      </span>
+                    ) : (
+                      <span className="text-slate-400 italic">No description in file</span>
+                    )}
+                  </td>
+
+                  <td className="py-3 px-4 text-slate-300">{curve.unit || "—"}</td>
+
+                  <td className="py-3 px-4 text-slate-300 whitespace-nowrap">
+                    {(curve.nullCount || 0).toLocaleString()} /{" "}
+                    {(curve.totalPoints || 0).toLocaleString()}
+                  </td>
+
+                  <td className="py-3 px-4 whitespace-nowrap">
+                    <span
+                      className={
+                        curve.nullPercentage > 20
+                          ? "text-rose-400 font-bold"
+                          : curve.nullPercentage > 5
+                            ? "text-amber-400"
+                            : "text-emerald-400"
+                      }
+                    >
+                      {(curve.nullPercentage || 0).toFixed(1)}%
                     </span>
                   </td>
-                  <td className="py-3 px-4 text-slate-300">
-                    {curve.minVal !== null && curve.maxVal !== null
-                      ? `${curve.minVal.toFixed(2)} – ${curve.maxVal.toFixed(2)}`
-                      : "All Nulls"}
-                  </td>
-                  <td className="py-3 px-4 text-center">
-                    {(() => {
-                      const score = typeof curve.healthScore === "number" ? Math.max(0, Math.min(100, Math.round(curve.healthScore))) : 100;
-                      const status =
-                        score >= 90 ? "EXCELLENT" :
-                        score >= 75 ? "GOOD" :
-                        score >= 50 ? "POOR" : "CRITICAL";
 
-                      return (
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                            status === "EXCELLENT"
-                              ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                              : status === "GOOD"
-                              ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/30"
-                              : status === "POOR"
-                              ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                              : "bg-red-500/20 text-red-300 border border-red-500/30"
-                          }`}
-                        >
-                          {status} ({score}/100)
-                        </span>
-                      );
-                    })()}
+                  <td className="py-3 px-4 text-slate-300 whitespace-nowrap">
+                    {curve.minVal !== null &&
+                    curve.minVal !== undefined &&
+                    curve.maxVal !== null &&
+                    curve.maxVal !== undefined
+                      ? `${Number(curve.minVal).toFixed(2)} – ${Number(curve.maxVal).toFixed(2)}`
+                      : "—"}
                   </td>
+
+                  <td className="py-3 px-4 text-center whitespace-nowrap">
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded border text-[11px] font-bold ${statusBadgeClass}`}
+                    >
+                      <span>{curve.healthScore}/100</span>
+                      <span className="text-[10px] opacity-85">{curve.status}</span>
+                    </span>
+                  </td>
+
                   {onSelectCurveForTrack && (
-                    <td className="py-3 px-4 text-center">
-                      <div className="inline-flex items-center space-x-1">
-                        <button
-                          type="button"
-                          onClick={() => onSelectCurveForTrack(curve.mnemonic, 1)}
-                          className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/40 border border-emerald-500/40"
-                          title="Assign to Track 1"
-                        >
-                          T1
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onSelectCurveForTrack(curve.mnemonic, 2)}
-                          className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-rose-500/20 text-rose-300 hover:bg-rose-500/40 border border-rose-500/40"
-                          title="Assign to Track 2"
-                        >
-                          T2
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onSelectCurveForTrack(curve.mnemonic, 3)}
-                          className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500/40 border border-cyan-500/40"
-                          title="Assign to Track 3"
-                        >
-                          T3
-                        </button>
+                    <td className="py-3 px-4 text-center whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1">
+                        {([1, 2, 3] as const).map((slot) => (
+                          <button
+                            key={slot}
+                            type="button"
+                            onClick={() => {
+                              if (isFreeTier && onUpgradeRequest) {
+                                onUpgradeRequest();
+                                return;
+                              }
+                              onSelectCurveForTrack(curve.mnemonic, slot);
+                            }}
+                            className="px-2 py-0.5 rounded bg-wellqc-card hover:bg-cyan-500/20 border border-wellqc-border text-[10px] text-slate-300 hover:text-cyan-300 cursor-pointer inline-flex items-center gap-0.5"
+                            title={`Assign ${curve.mnemonic} to Track ${slot}`}
+                          >
+                            {isFreeTier && <Lock className="w-2.5 h-2.5 text-amber-400" aria-hidden="true" />}
+                            <span>T{slot}</span>
+                          </button>
+                        ))}
                       </div>
                     </td>
                   )}
                 </tr>
 
-                {/* Expanded Anomaly Details Row */}
                 {isExpanded && hasAnomalies && (
-                  <tr className="bg-wellqc-dark/50">
-                    <td colSpan={onSelectCurveForTrack ? 9 : 8} className="p-3 pl-10">
-                      {isFreeTier ? (
-                        <div className="p-3.5 bg-amber-500/10 border border-amber-500/30 rounded-xl flex items-center justify-between flex-wrap gap-3">
-                          <div className="flex items-center space-x-2.5 text-xs text-amber-300">
-                            <Lock className="w-4 h-4 text-amber-400 shrink-0" />
-                            <span>
-                              Detailed anomaly diagnoses &amp; automated remediation recipes for <strong>{curve.mnemonic}</strong> require WellQC Pro.
-                            </span>
-                          </div>
-                          {onUpgradeRequest && (
-                            <button
-                              type="button"
-                              onClick={onUpgradeRequest}
-                              className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs font-mono transition-colors shadow-sm"
-                            >
-                              Upgrade to Unlock
-                            </button>
-                          )}
+                  <tr className="bg-wellqc-dark/70">
+                    <td colSpan={onSelectCurveForTrack ? 9 : 8} className="px-6 py-3">
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">
+                          Flagged Anomalies on {curve.mnemonic} ({anomalies.length})
                         </div>
-                      ) : (
-                        <div className="space-y-1.5 border-l-2 border-amber-500/50 pl-3">
-                          <div className="text-[11px] font-bold text-amber-300 uppercase">
-                            Petrophysical Anomalies Flagged on {curve.mnemonic}:
-                          </div>
-                          {curve.anomalies.map((anom, idx) => (
-                            <div
-                              key={`${curve.mnemonic}-anom-${idx}`}
-                              className="text-xs text-slate-300 flex items-start gap-2"
-                            >
-                              <span className="text-amber-400 font-bold">•</span>
-                              <span>
-                                <strong className="text-white">[{anom.anomalyType.replace(/_/g, " ")}]</strong>{" "}
-                                {anom.description}
-                                {anom.suggestedCorrection && (
-                                  <span className="text-cyan-300 block text-[11px]">
-                                    Remediation: {anom.suggestedCorrection}
-                                  </span>
-                                )}
-                              </span>
-                            </div>
-                          ))}
+                        <div className="space-y-1 max-h-60 overflow-y-auto pr-1">
+                          {anomalies.map((anom, aIdx) => {
+                            const sev = String(anom.severity).toUpperCase();
+                            return (
+                              <div
+                                key={`${rowKey}-anom-${aIdx}`}
+                                className={`px-3 py-2 rounded-lg border text-[11px] flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                                  sev === "CRITICAL"
+                                    ? "bg-rose-500/10 border-rose-500/30 text-rose-200"
+                                    : sev === "WARNING"
+                                      ? "bg-amber-500/10 border-amber-500/30 text-amber-200"
+                                      : "bg-slate-800/50 border-slate-700/60 text-slate-300"
+                                }`}
+                              >
+                                <div className="space-y-0.5">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-bold">{anomalyLabel(anom.anomalyType)}</span>
+                                    <span className="text-[10px] opacity-80">
+                                      Depth {anom.depthStart}
+                                      {anom.depthEnd !== anom.depthStart ? ` – ${anom.depthEnd}` : ""}
+                                    </span>
+                                  </div>
+                                  <p className="opacity-90">{anom.description}</p>
+                                </div>
+                                <span className="text-[10px] uppercase font-bold shrink-0">
+                                  {sev}
+                                </span>
+                              </div>
+                            );
+                          })}
                         </div>
-                      )}
+                      </div>
                     </td>
                   </tr>
                 )}

@@ -3,6 +3,7 @@
 import { use, useEffect, useState, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { AppShell } from "@/components/layout/app-shell";
+import { useCurrentUser } from "@/components/layout/user-context";
 import Link from "next/link";
 import { WellDetailResponse } from "@/lib/api-types";
 import { ParsedLAS } from "@/lib/las/parser";
@@ -37,11 +38,12 @@ const PaystackUpgradeModal = dynamic(
   { ssr: false }
 );
 
-export default function WellDetailPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = use(params);
+function WellDetailContent({ id }: { id: string }) {
+  const currentUser = useCurrentUser();
   const [detail, setDetail] = useState<WellDetailResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
+  const [targetLogDepth, setTargetLogDepth] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<"viewer" | "curves" | "anomalies" | "headers" | "raw">(() => {
     if (typeof window !== "undefined") {
       try {
@@ -57,62 +59,36 @@ export default function WellDetailPage({ params }: { params: Promise<{ id: strin
     return "viewer";
   });
 
-  // User Profile & License Gatekeeper State
-  const [userProfile, setUserProfile] = useState<{
-    tier: string;
-    role: string;
-  }>({ tier: "FREE", role: "USER" });
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
 
-  // Persist the currently inspected well to localStorage so the user can easily resume/modify from Well Assets
+  // Persist the currently inspected well WITH userId so another user never sees it (Item 1)
   useEffect(() => {
-    if (!detail?.well) return;
+    if (!detail?.well || !currentUser?.id) return;
     try {
       const persisted = {
         id: detail.well.id,
+        userId: currentUser.id,
         name: detail.well.name,
         apiNo: detail.well.apiNo || "",
         fileName: detail.well.latestLasFileName || `${detail.well.name}.las`,
-        score: detail.well.qualityScore ?? 0,
-        grade: detail.well.qualityGrade || "GOOD",
+        score: detail.well.qualityScore ?? undefined,
+        grade: detail.well.qualityGrade || "NOT_GRADED",
         operator: detail.well.operatorName || "",
         field: detail.well.fieldName || "",
-        depthUnit: detail.well.depthUnit || "FT",
-        tdFt: detail.well.tdFt || 0,
-        curveCount: detail.curveSummaries?.length || Object.keys(detail.curvesData?.curves || {}).length,
+        depthUnit: detail.depthUnit || detail.well.depthUnit || "FT",
+        tdFt: detail.stopDepth ?? detail.well.stopDepth ?? detail.well.tdFt ?? 0,
+        curveCount: detail.curveInfo?.length || detail.curveSummaries?.length || Object.keys(detail.curvesData?.curves || {}).length,
         activeTab,
         inspectedAt: new Date().toISOString(),
       };
       localStorage.setItem("wellqc_last_inspected_well", JSON.stringify(persisted));
       localStorage.setItem("wellqc_last_inspected_well_id", detail.well.id);
     } catch { }
-  }, [detail, activeTab]);
+  }, [detail, activeTab, currentUser?.id]);
 
-  useEffect(() => {
-    let active = true;
-    async function loadUserProfile() {
-      try {
-        const res = await fetch("/api/auth/me", { cache: "no-store" });
-        if (res.ok) {
-          const { user } = await res.json();
-          if (active && user) {
-            setUserProfile({
-              tier: (user.tier || "FREE").toUpperCase(),
-              role: (user.role || "USER").toUpperCase(),
-            });
-          }
-        }
-      } catch { }
-    }
-    loadUserProfile();
-    window.addEventListener("wellqc_user_updated", loadUserProfile);
-    return () => {
-      active = false;
-      window.removeEventListener("wellqc_user_updated", loadUserProfile);
-    };
-  }, []);
-
-  const isFreeTier = userProfile.tier === "FREE" && userProfile.role !== "ADMIN";
+  const userTier = (currentUser?.tier || "FREE").toUpperCase();
+  const userRole = (currentUser?.role || "USER").toUpperCase();
+  const isFreeTier = userTier === "FREE" && userRole !== "ADMIN";
 
   useEffect(() => {
     let cancelled = false;
@@ -216,8 +192,10 @@ export default function WellDetailPage({ params }: { params: Promise<{ id: strin
     const existingStd = new Set(
       (detail.curveSummaries || []).map((c) => (c.standardMnemonic || c.mnemonic).toUpperCase())
     );
-    const coreStandards = ["GR", "RHOB", "NPHI", "DT", "LLD", "CALI", "SP"];
-    const missingStandardCurves = coreStandards.filter((m) => !existingStd.has(m));
+    const coreStandards = ["GR", "RHOB", "NPHI", "DT", "RT", "CALI", "SP"];
+    const missingStandardCurves = Array.isArray(detail.missingStandardCurves)
+      ? detail.missingStandardCurves
+      : coreStandards.filter((m) => !existingStd.has(m));
 
     return {
       overallScore: detail.well.qualityScore || 0,
@@ -249,7 +227,7 @@ export default function WellDetailPage({ params }: { params: Promise<{ id: strin
   }, [detail]);
 
   return (
-    <AppShell>
+    <>
       <div className="space-y-6">
         {/* Navigation Breadcrumb */}
         <div className="flex items-center justify-between">
@@ -353,12 +331,33 @@ export default function WellDetailPage({ params }: { params: Promise<{ id: strin
               </div>
             </div>
 
-            {/* Core Subsurface Spec Cards */}
+            {/* Core Subsurface Spec Cards (Items 35 & 36: Log Curves & "Not in file" for missing coords/KB) */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <SpecCard label="Latitude / Longitude" value={`${well.latitude?.toFixed(4) || "0.0000"}, ${well.longitude?.toFixed(4) || "0.0000"}`} />
-              <SpecCard label="Elevation (KB)" value={`${(well.elevFt || 0).toLocaleString()} FT`} />
-              <SpecCard label="Total Depth (TD)" value={`${(well.tdFt || 0).toLocaleString()} ${well.depthUnit || "FT"}`} />
-              <SpecCard label="Active Curve Suite" value={`${well.curveCount || 0} Log Channels`} accent />
+              <SpecCard
+                label="Latitude / Longitude"
+                value={
+                  well.latitude || well.longitude
+                    ? `${well.latitude.toFixed(4)}, ${well.longitude.toFixed(4)}`
+                    : "Not in file"
+                }
+              />
+              <SpecCard
+                label="Elevation (KB)"
+                value={well.elevFt ? `${well.elevFt.toLocaleString()} FT` : "Not in file"}
+              />
+              <SpecCard
+                label="Total Depth (TD)"
+                value={
+                  (detail.stopDepth ?? well.stopDepth ?? well.tdFt)
+                    ? `${(detail.stopDepth ?? well.stopDepth ?? well.tdFt)!.toLocaleString()} ${(detail.depthUnit || well.depthUnit || "FT").toUpperCase()}`
+                    : "Not in file"
+                }
+              />
+              <SpecCard
+                label="Log Curves"
+                value={`${detail.curveInfo?.length ?? detail.curveSummaries?.length ?? well.curveCount ?? 0} Log Curves`}
+                accent
+              />
             </div>
 
             {/* Audit Summary & KPI Metrics */}
@@ -447,11 +446,12 @@ export default function WellDetailPage({ params }: { params: Promise<{ id: strin
                   hasCurves ? (
                     <WellLogViewer
                       wellName={well.name}
-                      depthUnit={well.depthUnit || "FT"}
-                      startDepth={detail.curvesData.depth[0] ?? 0}
-                      stopDepth={detail.curvesData.depth[detail.curvesData.depth.length - 1] ?? well.tdFt}
-                      curvesData={detail.curvesData}
+                      depthUnit={detail.depthUnit || well.depthUnit || "FT"}
+                      startDepth={detail.startDepth ?? detail.curvesData.depth[0] ?? 0}
+                      stopDepth={detail.stopDepth ?? detail.curvesData.depth[detail.curvesData.depth.length - 1] ?? well.tdFt}
+                      curvesData={detail.curvesData as { depth: number[]; curves: Record<string, number[]> }}
                       anomalies={detail.anomalies || []}
+                      initialTargetDepth={targetLogDepth}
                       onUpgradeRequest={() => setUpgradeModalOpen(true)}
                     />
                   ) : (
@@ -469,17 +469,30 @@ export default function WellDetailPage({ params }: { params: Promise<{ id: strin
                   <CurveInventoryTable
                     curveSummaries={qaResult.curveSummaries}
                     parsedLAS={parsedLAS}
+                    wellId={well.id}
                     isFreeTier={isFreeTier}
                     onUpgradeRequest={() => setUpgradeModalOpen(true)}
                   />
                 )}
 
                 {activeTab === "anomalies" && (
-                  <AnomaliesListTab anomalies={qaResult.anomalies as unknown as QualityAnomaly[]} />
+                  <AnomaliesListTab
+                    anomalies={qaResult.anomalies as unknown as QualityAnomaly[]}
+                    wellId={well.id}
+                    onShowInLog={(depth) => {
+                      setTargetLogDepth(depth);
+                      setActiveTab("viewer");
+                    }}
+                  />
                 )}
 
                 {activeTab === "headers" && (
-                  <HeadersTab parsedLAS={parsedLAS} />
+                  <HeadersTab
+                    parsedLAS={parsedLAS}
+                    headerSections={detail.headerSections}
+                    stepDepth={detail.stepDepth}
+                    nullValue={detail.nullValue}
+                  />
                 )}
 
                 {activeTab === "raw" && (
@@ -505,6 +518,15 @@ export default function WellDetailPage({ params }: { params: Promise<{ id: strin
           reason="Upgrade to WellQC Pro to access automated petrophysical repair, despiking, KNN/Spline null imputation, and certified exports."
         />
       )}
+    </>
+  );
+}
+
+export default function WellDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
+  return (
+    <AppShell>
+      <WellDetailContent id={id} />
     </AppShell>
   );
 }

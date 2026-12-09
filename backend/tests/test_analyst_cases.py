@@ -159,11 +159,11 @@ def test_invalid_las_text_returns_400():
     assert "Not a valid LAS file" in res.json()["detail"]
 
 
-def test_normal_file_curve_count_includes_depth():
+def test_normal_file_curve_count_excludes_depth():
     res = client.post("/api/las?action=precheck", json={"content": SAMPLE_NORMAL_LAS})
     assert res.status_code == 200
     data = res.json()
-    assert data["curveCount"] == 3  # DEPT + GR + RHOB
+    assert data["curveCount"] == 2  # GR + RHOB (DEPT index column excluded)
     assert len(data["warnings"]) == 0
 
 

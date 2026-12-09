@@ -206,11 +206,19 @@ async def lifespan(app: FastAPI):
                 text(
                     """
                     UPDATE "QualityReport"
-                    SET "aiSummary" = REPLACE(
-                        REPLACE("aiSummary", 'physically impossible', 'outside physical limits'),
-                        'Physically impossible', 'Outside physical limits'
+                    SET "aiSummary" = REGEXP_REPLACE(
+                        REGEXP_REPLACE(
+                            "aiSummary",
+                            '(Physically impossible|Outside physical limits) value ([^()\n]+?)\\s*\\(expected ([^)]+)\\)',
+                            '\\2 is outside physical limits (\\3)',
+                            'gi'
+                        ),
+                        'physically impossible',
+                        'outside physical limits',
+                        'gi'
                     )
-                    WHERE "aiSummary" ILIKE '%physically impossible%';
+                    WHERE "aiSummary" ILIKE '%physically impossible%'
+                       OR "aiSummary" ILIKE '%Outside physical limits value%';
                     """
                 )
             )
@@ -218,14 +226,19 @@ async def lifespan(app: FastAPI):
                 text(
                     """
                     UPDATE "QualityReport"
-                    SET "reportJson" = REPLACE(
-                        REPLACE(
-                            REPLACE("reportJson", 'Physically impossible value ', ''),
-                            '(expected ', 'is outside physical limits ('
+                    SET "reportJson" = REGEXP_REPLACE(
+                        REGEXP_REPLACE(
+                            "reportJson",
+                            '(Physically impossible|Outside physical limits) value ([^()"\n]+?)\\s*\\(expected ([^)"]+)\\)',
+                            '\\2 is outside physical limits (\\3)',
+                            'gi'
                         ),
-                        'physically impossible', 'outside physical limits'
+                        'physically impossible',
+                        'outside physical limits',
+                        'gi'
                     )
-                    WHERE "reportJson" ILIKE '%physically impossible%';
+                    WHERE "reportJson" ILIKE '%physically impossible%'
+                       OR "reportJson" ILIKE '%Outside physical limits value%';
                     """
                 )
             )

@@ -1388,23 +1388,23 @@ export function WellLogViewer({
                       );
                     })}
 
-                    {/* Target depth label in depth column */}
+                    {/* Target depth label in depth column (Item 28: exact unrounded depth) */}
                     {selectedDepth !== null && selectedDepth >= minDepth && selectedDepth <= maxDepth && (
                       <div
                         className="absolute left-0.5 right-0.5 text-right pr-1 text-[10px] font-mono font-extrabold text-cyan-700 bg-cyan-50/95 border border-cyan-400 rounded px-0.5 z-40 pointer-events-none"
                         style={{ top: `${mapDepthToY(selectedDepth)}px`, transform: "translateY(-50%)" }}
                       >
-                        {selectedDepth.toFixed(1)}
+                        {String(selectedDepth)}
                       </div>
                     )}
 
-                    {/* Hover depth label in depth column (Item 55: plain red text) */}
+                    {/* Hover depth label in depth column (Item 55: exact unrounded plain red text) */}
                     {hoverDepth !== null && (
                       <div
                         className="absolute left-0 right-0 text-right pr-1.5 text-[10px] font-mono font-extrabold text-red-600 bg-slate-50/90 z-40 pointer-events-none"
                         style={{ top: `${mapDepthToY(hoverDepth)}px`, transform: "translateY(-50%)" }}
                       >
-                        {hoverDepth.toFixed(1)}
+                        {String(hoverDepth)}
                       </div>
                     )}
                   </div>
@@ -1495,8 +1495,9 @@ export function WellLogViewer({
                           <div
                             className="absolute font-mono font-bold text-[10px] text-slate-900 z-30 pointer-events-none whitespace-nowrap"
                             style={{
-                              left: `${Math.min(72, Math.max(4, x))}%`,
+                              left: `${x}%`,
                               top: `${yOffset}px`,
+                              transform: x <= 55 ? "translateX(6px)" : "translateX(calc(-100% - 6px))",
                               textShadow: "0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff",
                             }}
                           >
@@ -1689,8 +1690,9 @@ export function WellLogViewer({
                         <div
                           className="absolute font-mono font-bold text-[10px] z-30 pointer-events-none text-white whitespace-nowrap"
                           style={{
-                            left: `${Math.min(72, Math.max(4, x))}%`,
+                            left: `${x}%`,
                             top: `${y - 16}px`,
+                            transform: x <= 55 ? "translateX(6px)" : "translateX(calc(-100% - 6px))",
                             textShadow: "0 0 4px #020617, 0 0 4px #020617",
                           }}
                         >

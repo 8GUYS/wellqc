@@ -96,6 +96,8 @@ def parse_header_sections(raw_header: str) -> Dict[str, Any]:
                     well_meta["logDate"] = val
                 elif key == "WELL":
                     well_meta["wellName"] = val
+                elif key in ("BASN", "BASIN"):
+                    well_meta["basin"] = val
         elif section == "CURVE":
             curve_lines.append({
                 "mnemonic": mnem,

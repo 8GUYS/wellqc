@@ -15,6 +15,7 @@ import {
 import { CryptographicBadge } from "./cryptographic-badge";
 import { resolveWellSignature, WellSignatureMeta } from "@/lib/crypto-signature";
 import { loadBorehole3DSnapshot } from "@/lib/borehole-snapshot-store";
+import { anomalyLabel } from "@/lib/anomaly-labels";
 
 export interface AuditCertificateData {
   wellName: string;
@@ -167,7 +168,7 @@ function generatePrintableHTML(data: AuditCertificateData): string {
       <tr>
         <td style="padding: 6px 8px; border: 1px solid #cbd5e1; text-align: center; font-size: 11px;">${i + 1}</td>
         <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-weight: bold; font-size: 11px;">${escapeHtml(a.curveMnemonic)}</td>
-        <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 11px;">${escapeHtml(a.anomalyType.replace(/_/g, " "))}</td>
+        <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 11px;">${escapeHtml(anomalyLabel(a.anomalyType))}</td>
         <td style="padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 11px; text-align: center;">${a.depthStart.toFixed(1)} - ${a.depthEnd.toFixed(1)} ${depthUnit}</td>
         <td style="padding: 6px 8px; border: 1px solid #cbd5e1; text-align: center; font-size: 10px; font-weight: bold; color: ${a.severity === "CRITICAL" ? "#b91c1c" : "#b45309"};">
           ${escapeHtml(a.severity)}
@@ -909,7 +910,7 @@ export function AuditCertificateModal({
                     <tr key={i} className="hover:bg-slate-800/40">
                       <td className="py-2 px-3 text-slate-500">{i + 1}</td>
                       <td className="py-2 px-3 font-bold text-white">{a.curveMnemonic}</td>
-                      <td className="py-2 px-3 text-slate-300">{a.anomalyType.replace(/_/g, " ")}</td>
+                      <td className="py-2 px-3 text-slate-300">{anomalyLabel(a.anomalyType)}</td>
                       <td className="py-2 px-3 text-slate-400">
                         {a.depthStart} - {a.depthEnd} {data.depthUnit || "FT"}
                       </td>

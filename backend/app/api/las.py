@@ -256,7 +256,7 @@ def handle_las(
             "step": parsed.wellInfo.step,
             "depthUnit": parsed.wellInfo.depthUnit,
             "totalPoints": parsed.totalPoints,
-            "curveCount": len(parsed.curves) + (1 if parsed.depthCurve else 0),
+            "curveCount": len(parsed.curves),
             "warnings": parsed.warnings,
             "overallScore": qa.overallScore,
             "qualityGrade": qa.qualityGrade,

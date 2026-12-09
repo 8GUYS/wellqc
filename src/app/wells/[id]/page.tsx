@@ -276,7 +276,8 @@ function WellDetailContent({ id }: { id: string }) {
               const headerGrade = normalizeQualityGrade(well.qualityGrade);
               const opMeta = formatWellMetadata(well.operatorName);
               const fldMeta = formatWellMetadata(well.fieldName);
-              const basinMeta = formatWellMetadata(well.basin);
+              // Only show Basin in header when the LAS ~WELL section explicitly provides BASN/BASIN (Item 13)
+              const basinMeta = formatWellMetadata(detail?.headerSections?.wellMeta?.basin);
               return (
                 <div className="bg-wellqc-panel border border-wellqc-border p-6 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-xl">
                   <div className="space-y-2">

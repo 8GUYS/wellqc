@@ -8,15 +8,16 @@ company workspace for solo accounts, and invite teammates into the same org.
 
 from datetime import datetime, timedelta, timezone
 import secrets
-from typing import Optional
+from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import desc
+from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import settings
 from backend.app.core.database import get_db
 from backend.app.core.dependencies import get_current_user
+from backend.app.core.rate_limit import RateLimitDependency
 from backend.app.core.security import normalize_role
 from backend.app.core.tenancy import (
     get_or_create_organization,
@@ -38,6 +39,13 @@ router = APIRouter(prefix="/api/organization", tags=["organization"])
 
 class CreateWorkspaceRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=150)
+    wellIds: Optional[List[str]] = None
+    aliasIds: Optional[List[str]] = None
+
+
+class AcceptInviteRequest(BaseModel):
+    wellIds: Optional[List[str]] = None
+    aliasIds: Optional[List[str]] = None
 
 
 class UpdateWorkspaceRequest(BaseModel):
@@ -163,7 +171,48 @@ def get_my_organization(
     }
 
 
-@router.post("/create", status_code=status.HTTP_201_CREATED)
+@router.get("/share-preview")
+def get_share_preview(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Item 44: List the user's personal wells and custom aliases so they can pick what to share."""
+    wells_q = db.query(Well).filter(Well.ownerId == current_user.id)
+    aliases_q = db.query(CustomAlias).filter(CustomAlias.userId == current_user.id)
+    if is_org_schema_ready():
+        wells_q = wells_q.filter(Well.organizationId.is_(None))
+        aliases_q = aliases_q.filter(CustomAlias.organizationId.is_(None))
+
+    wells = wells_q.order_by(desc(Well.updatedAt)).all()
+    aliases = aliases_q.order_by(desc(CustomAlias.addedAt)).all()
+
+    return {
+        "wells": [
+            {
+                "id": w.id,
+                "name": w.name,
+                "fieldName": w.fieldName or "",
+                "qualityScore": w.qualityScore,
+                "qualityGrade": w.qualityGrade or "NOT_GRADED",
+            }
+            for w in wells
+        ],
+        "aliases": [
+            {
+                "id": a.id,
+                "alias": a.alias,
+                "standardMnemonic": a.standardMnemonic,
+            }
+            for a in aliases
+        ],
+    }
+
+
+@router.post(
+    "/create",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(RateLimitDependency(max_requests=10, window_seconds=60, action="org_create"))],
+)
 def create_company_workspace(
     req: CreateWorkspaceRequest,
     current_user: User = Depends(get_current_user),
@@ -195,21 +244,45 @@ def create_company_workspace(
         max_seats=25 if user_tier == "ENTERPRISE" else 10,
     )
 
-    # Attach current user as ORG_ADMIN and migrate their existing wells & aliases into the workspace
+    # Item 44: Attach current user as ORG_ADMIN and share ONLY explicitly selected wells & aliases
     current_user.organizationId = org.id
     current_user.orgRole = "ORG_ADMIN"
     if not current_user.department or current_user.department == "Subsurface Analytics":
         current_user.department = org.name
 
-    db.query(Well).filter(
-        Well.ownerId == current_user.id,
-        Well.organizationId.is_(None),
-    ).update({"organizationId": org.id}, synchronize_session=False)
+    selected_well_ids = [str(wid) for wid in (req.wellIds or []) if wid]
+    selected_alias_ids = [str(aid) for aid in (req.aliasIds or []) if aid]
 
-    db.query(CustomAlias).filter(
-        CustomAlias.userId == current_user.id,
-        CustomAlias.organizationId.is_(None),
-    ).update({"organizationId": org.id}, synchronize_session=False)
+    shared_wells_count = 0
+    if selected_well_ids:
+        shared_wells_count = (
+            db.query(Well)
+            .filter(
+                Well.ownerId == current_user.id,
+                Well.organizationId.is_(None),
+                Well.id.in_(selected_well_ids),
+            )
+            .update({"organizationId": org.id}, synchronize_session=False)
+        )
+
+    shared_aliases_count = 0
+    if selected_alias_ids:
+        shared_aliases_count = (
+            db.query(CustomAlias)
+            .filter(
+                CustomAlias.userId == current_user.id,
+                CustomAlias.organizationId.is_(None),
+                CustomAlias.id.in_(selected_alias_ids),
+            )
+            .update({"organizationId": org.id}, synchronize_session=False)
+        )
+
+    well_word = "well" if shared_wells_count == 1 else "wells"
+    alias_word = "alias" if shared_aliases_count == 1 else "aliases"
+    share_summary = (
+        f"Shared with the workspace: {shared_wells_count} {well_word} and "
+        f"{shared_aliases_count} {alias_word}. Everything else stays personal."
+    )
 
     db.add(
         ActivityLog(
@@ -219,14 +292,19 @@ def create_company_workspace(
             action="CREATE_WORKSPACE",
             targetType="ORGANIZATION",
             targetId=org.id,
-            details=f"Created Company Workspace '{org.name}' and migrated personal assets.",
+            details=f"Created Company Workspace '{org.name}'. {share_summary}",
         )
     )
     db.commit()
 
+    from backend.app.api.wells import invalidate_wells_cache
+    invalidate_wells_cache()
+
     return {
         "success": True,
-        "message": f"Company Workspace '{org.name}' created. Your wells and custom aliases are now workspace-ready.",
+        "message": share_summary,
+        "sharedWellsCount": shared_wells_count,
+        "sharedAliasesCount": shared_aliases_count,
         "organization": {
             "id": org.id,
             "name": org.name,
@@ -237,7 +315,11 @@ def create_company_workspace(
     }
 
 
-@router.post("/invite", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/invite",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(RateLimitDependency(max_requests=20, window_seconds=60, action="org_invite"))],
+)
 def invite_teammate(
     req: InviteTeammateRequest,
     current_user: User = Depends(get_current_user),
@@ -273,17 +355,16 @@ def invite_teammate(
             detail="Please provide a valid corporate email address.",
         )
 
-    existing_user = db.query(User).filter(User.email == clean_email).first()
+    # Item 45: Allow inviting existing WellQC accounts (they will see an in-app invite banner)
+    existing_user = db.query(User).filter(func.lower(User.email) == clean_email).first()
+    is_existing_account = False
     if existing_user:
-        if existing_user.organizationId == org.id:
+        if safe_user_org_id(existing_user) == org.id:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"{clean_email} is already a member of {org.name}.",
             )
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="An account with this email already exists on WellQC+.",
-        )
+        is_existing_account = True
 
     # Check seat utilization
     current_seats = db.query(User).filter(User.organizationId == org.id).count()
@@ -330,9 +411,16 @@ def invite_teammate(
     invite_path = f"/register?invite={invite.token}"
     full_url = f"{frontend_url}{invite_path}" if frontend_url else invite_path
 
+    msg = (
+        f"{clean_email} already has a WellQC account. They'll see your invite the next time they sign in."
+        if is_existing_account
+        else f"Invitation link created for {clean_email} to join {org.name}."
+    )
+
     return {
         "success": True,
-        "message": f"Invitation link created for {clean_email} to join {org.name}.",
+        "existingAccount": is_existing_account,
+        "message": msg,
         "invite": {
             "id": invite.id,
             "email": invite.email,
@@ -342,6 +430,204 @@ def invite_teammate(
             "fullUrl": full_url,
         },
     }
+
+
+@router.get("/invites/mine")
+def get_my_pending_invites(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Item 45: Return pending workspace invitations addressed to the signed-in user's email."""
+    if not is_org_schema_ready() or not current_user.email:
+        return {"invites": []}
+
+    now = datetime.now(timezone.utc)
+    invites = (
+        db.query(ClientInvite)
+        .filter(
+            func.lower(ClientInvite.email) == current_user.email.strip().lower(),
+            ClientInvite.status == "PENDING",
+            ClientInvite.organizationId.isnot(None),
+        )
+        .order_by(desc(ClientInvite.createdAt))
+        .all()
+    )
+
+    results = []
+    current_org = safe_user_org_id(current_user)
+    for inv in invites:
+        exp = inv.expiresAt
+        if exp and exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        if exp and exp < now:
+            continue
+        inv_org_id = getattr(inv, "organizationId", None)
+        if not inv_org_id or inv_org_id == current_org:
+            continue
+        org = db.query(Organization).filter(Organization.id == inv_org_id).first()
+        if not org:
+            continue
+        inviter = db.query(User).filter(User.id == inv.createdById).first() if inv.createdById else None
+        results.append(
+            {
+                "id": inv.id,
+                "token": inv.token,
+                "organizationId": org.id,
+                "workspaceName": org.name,
+                "invitedByName": inviter.name if inviter else "a workspace admin",
+                "planTier": org.planTier or inv.planTier or "PRO",
+                "expiresAt": inv.expiresAt.isoformat() if inv.expiresAt else "",
+            }
+        )
+
+    return {"invites": results}
+
+
+@router.post(
+    "/invites/{token}/accept",
+    dependencies=[Depends(RateLimitDependency(max_requests=15, window_seconds=60, action="org_invite_accept"))],
+)
+def accept_workspace_invite(
+    token: str,
+    req: Optional[AcceptInviteRequest] = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Item 45: Accept a pending workspace invitation for an existing WellQC account."""
+    if not is_org_schema_ready():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Company Workspaces migration is still pending.",
+        )
+
+    inv = db.query(ClientInvite).filter(ClientInvite.token == token).first()
+    if not inv or inv.status != "PENDING":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="This invitation is no longer valid.",
+        )
+
+    if (inv.email or "").strip().lower() != (current_user.email or "").strip().lower():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This invitation was sent to a different email address.",
+        )
+
+    now = datetime.now(timezone.utc)
+    exp = inv.expiresAt
+    if exp and exp.tzinfo is None:
+        exp = exp.replace(tzinfo=timezone.utc)
+    if exp and exp < now:
+        inv.status = "EXPIRED"
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="This invitation has expired.",
+        )
+
+    inv_org_id = getattr(inv, "organizationId", None)
+    org = db.query(Organization).filter(Organization.id == inv_org_id).first() if inv_org_id else None
+    if not org:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="The invited workspace no longer exists.",
+        )
+
+    current_seats = db.query(User).filter(User.organizationId == org.id).count()
+    if current_seats >= (org.maxSeats or 10):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"{org.name} has reached its seat limit.",
+        )
+
+    current_user.organizationId = org.id
+    current_user.orgRole = "MEMBER"
+    if not current_user.department or current_user.department == "Subsurface Analytics":
+        current_user.department = org.name
+
+    selected_well_ids = [str(wid) for wid in (req.wellIds if req and req.wellIds else []) if wid]
+    selected_alias_ids = [str(aid) for aid in (req.aliasIds if req and req.aliasIds else []) if aid]
+
+    shared_wells_count = 0
+    if selected_well_ids:
+        shared_wells_count = (
+            db.query(Well)
+            .filter(
+                Well.ownerId == current_user.id,
+                Well.organizationId.is_(None),
+                Well.id.in_(selected_well_ids),
+            )
+            .update({"organizationId": org.id}, synchronize_session=False)
+        )
+
+    shared_aliases_count = 0
+    if selected_alias_ids:
+        shared_aliases_count = (
+            db.query(CustomAlias)
+            .filter(
+                CustomAlias.userId == current_user.id,
+                CustomAlias.organizationId.is_(None),
+                CustomAlias.id.in_(selected_alias_ids),
+            )
+            .update({"organizationId": org.id}, synchronize_session=False)
+        )
+
+    inv.status = "ACCEPTED"
+    inv.acceptedAt = now
+    db.add(
+        ActivityLog(
+            userId=current_user.id,
+            userName=current_user.name,
+            userRole=normalize_role(current_user.role),
+            action="ORG_INVITE_ACCEPTED",
+            targetType="ORGANIZATION",
+            targetId=org.id,
+            details=f"Joined Company Workspace '{org.name}' (shared {shared_wells_count} wells, {shared_aliases_count} aliases).",
+        )
+    )
+    db.commit()
+
+    from backend.app.api.wells import invalidate_wells_cache
+    invalidate_wells_cache()
+
+    return {
+        "success": True,
+        "message": f"You joined {org.name}.",
+        "sharedWellsCount": shared_wells_count,
+        "sharedAliasesCount": shared_aliases_count,
+        "organization": {
+            "id": org.id,
+            "name": org.name,
+            "slug": org.slug,
+            "planTier": org.planTier,
+        },
+    }
+
+
+@router.post(
+    "/invites/{token}/decline",
+    dependencies=[Depends(RateLimitDependency(max_requests=15, window_seconds=60, action="org_invite_decline"))],
+)
+def decline_workspace_invite(
+    token: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Item 45: Decline a pending workspace invitation."""
+    inv = db.query(ClientInvite).filter(ClientInvite.token == token).first()
+    if not inv or inv.status != "PENDING":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="This invitation is no longer valid.",
+        )
+    if (inv.email or "").strip().lower() != (current_user.email or "").strip().lower():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This invitation was sent to a different email address.",
+        )
+    inv.status = "DECLINED"
+    db.commit()
+    return {"success": True, "message": "Invitation declined."}
 
 
 def _require_org_admin(current_user: User, db: Session) -> Organization:

@@ -19,6 +19,7 @@ import {
   Shield,
   X,
 } from "lucide-react";
+import { WorkspaceShareChooser } from "./workspace-share-chooser";
 
 interface OrgMember {
   id: string;
@@ -65,6 +66,8 @@ export function CompanyWorkspaceCard() {
   const [data, setData] = useState<OrgWorkspacePayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [orgNameInput, setOrgNameInput] = useState("");
+  const [shareWellIds, setShareWellIds] = useState<string[]>([]);
+  const [shareAliasIds, setShareAliasIds] = useState<string[]>([]);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteName, setInviteName] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -141,7 +144,11 @@ export function CompanyWorkspaceCard() {
       const res = await fetch("/api/organization/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: orgNameInput.trim() }),
+        body: JSON.stringify({
+          name: orgNameInput.trim(),
+          wellIds: shareWellIds,
+          aliasIds: shareAliasIds,
+        }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.detail || "Failed to create company workspace.");
@@ -357,29 +364,40 @@ export function CompanyWorkspaceCard() {
             <div>
               <h2 className="text-sm font-bold text-white">Create a Company Workspace</h2>
               <p className="text-xs text-slate-400 mt-1 leading-relaxed max-w-xl">
-                Group engineers from the same petroleum operator into a shared multi-tenant workspace so teammates automatically share well assets, 3D borehole dossiers, QA audits, and custom API RP 66 alias dictionaries.
+                Group engineers from the same petroleum operator into a shared multi-tenant workspace so teammates can share selected wells, 3D borehole dossiers, QA audits, and company custom alias dictionaries.
               </p>
             </div>
           </div>
 
-          <form onSubmit={handleCreateWorkspace} className="flex flex-col sm:flex-row gap-3 max-w-xl">
-            <input
-              type="text"
-              required
-              minLength={2}
-              maxLength={150}
-              value={orgNameInput}
-              onChange={(e) => setOrgNameInput(e.target.value)}
-              placeholder="e.g. Seplat Energy, Shell Nigeria, Chevron Subsurface"
-              className="flex-1 bg-wellqc-panel border border-wellqc-border rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+          <form onSubmit={handleCreateWorkspace} className="space-y-4 max-w-2xl">
+            <div className="flex flex-col sm:flex-row gap-3">
+              <input
+                type="text"
+                required
+                minLength={2}
+                maxLength={150}
+                value={orgNameInput}
+                onChange={(e) => setOrgNameInput(e.target.value)}
+                placeholder="e.g. Seplat Energy, Shell Nigeria, Chevron Subsurface"
+                className="flex-1 bg-wellqc-panel border border-wellqc-border rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+              />
+              <button
+                type="submit"
+                disabled={submitting || !orgNameInput.trim()}
+                className="px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:bg-slate-700 text-slate-950 font-mono font-bold text-xs transition-all cursor-pointer shrink-0"
+              >
+                {submitting ? "Creating..." : "Create Workspace"}
+              </button>
+            </div>
+
+            <WorkspaceShareChooser
+              selectedWellIds={shareWellIds}
+              selectedAliasIds={shareAliasIds}
+              onChange={({ wellIds, aliasIds }) => {
+                setShareWellIds(wellIds);
+                setShareAliasIds(aliasIds);
+              }}
             />
-            <button
-              type="submit"
-              disabled={submitting || !orgNameInput.trim()}
-              className="px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:bg-slate-700 text-slate-950 font-mono font-bold text-xs transition-all cursor-pointer shrink-0"
-            >
-              {submitting ? "Creating..." : "Create Workspace"}
-            </button>
           </form>
         </div>
       ) : (

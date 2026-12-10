@@ -96,7 +96,7 @@ def test_post_blocks_duplicate_alias_across_curves():
     )
     assert res.status_code == 400
     data = res.json()
-    assert data["detail"] == "RT is already mapped to RT. Remove or choose a different alias."
+    assert data["detail"] == "RT is already recognised as True Deep Resistivity (RT). You don't need to add it."
 
 def test_put_edits_existing_alias():
     # First create

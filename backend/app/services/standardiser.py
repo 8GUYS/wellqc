@@ -27,6 +27,11 @@ class CustomAliasEntry(BaseModel):
     addedAt: str  # ISO 8601 string
     userId: Optional[str] = None
     userEmail: Optional[str] = None
+    organizationId: Optional[str] = None
+    scope: Optional[str] = None
+    canModify: Optional[bool] = None
+    wellCount: Optional[int] = None
+    suggestGlobal: Optional[bool] = None
 
 
 class StandardCurveDef(BaseModel):
@@ -430,18 +435,14 @@ class AliasValidationResult(BaseModel):
     mappedCurve: Optional[str] = None
 
 
-_ALIAS_CHARS = re.compile(r"^[A-Z0-9_:.\-]+$")
-MAX_ALIAS_LENGTH = 24
+MAX_ALIAS_LENGTH = 255
 
 
-def _alias_conflict(
-    alias: str, existing_curve: str, target: str, same_target_phrase: str
-) -> AliasValidationResult:
-    if existing_curve.upper() != target:
-        error = f"{alias} is already mapped to {existing_curve}. Remove or choose a different alias."
-    else:
-        error = f"{alias} is already {same_target_phrase} {existing_curve}."
-    return AliasValidationResult(valid=False, error=error, mappedCurve=existing_curve)
+def _curve_label(mnemonic: str) -> str:
+    std_def = STANDARD_CURVES.get(mnemonic.upper())
+    if std_def:
+        return f"{std_def.name} ({std_def.standardMnemonic})"
+    return mnemonic
 
 
 def validate_alias_for_curve(
@@ -449,26 +450,23 @@ def validate_alias_for_curve(
     target_curve: str,
     editing_alias: Optional[str] = None,
     custom_aliases_list: Optional[List[CustomAliasEntry]] = None,
+    current_user_id: Optional[str] = None,
 ) -> AliasValidationResult:
     """
-    Validates whether a new or edited alias is usable for `target_curve`: it must be
-    well formed, the target must exist, and no other curve (built-in or custom) may
-    already claim it. Conflicts return the inline message:
-    "{alias} is already mapped to {otherCurve}. Remove or choose a different alias."
+    Validates whether a new or edited alias is usable for `target_curve`.
+    Item 48: accepts any characters (trimmed, compared case-insensitively) up to 255 chars.
+    Item 47: returns plain, consistent refusal messages.
     """
-    clean_alias = normalise_mnemonic(alias)
+    raw_trimmed = (alias or "").strip()
+    clean_alias = normalise_mnemonic(raw_trimmed)
     clean_target = _canon_target(target_curve)
 
     if not clean_alias:
-        return AliasValidationResult(valid=False, error="Alias cannot be empty.")
-    if len(clean_alias) > MAX_ALIAS_LENGTH:
-        return AliasValidationResult(
-            valid=False, error=f"Alias is too long (maximum {MAX_ALIAS_LENGTH} characters)."
-        )
-    if not _ALIAS_CHARS.match(clean_alias):
+        return AliasValidationResult(valid=False, error="Type the curve name used in your LAS file.")
+    if len(raw_trimmed) > MAX_ALIAS_LENGTH:
         return AliasValidationResult(
             valid=False,
-            error="Alias may only contain letters, digits and the characters _ : . -",
+            error="That name is too long. Curve names can be up to 255 characters.",
         )
     if clean_target not in STANDARD_CURVES:
         return AliasValidationResult(valid=False, error=f"Unknown standard curve '{clean_target}'.")
@@ -478,9 +476,14 @@ def validate_alias_for_curve(
     # 1. Search every standard curve's standard mnemonic and built-in aliases
     built_in = _BUILTIN_INDEX.get(clean_alias)
     if built_in is not None:
-        key, kind = built_in
-        phrase = "the standard mnemonic for" if kind == "EXACT" else "a built-in alias for"
-        return _alias_conflict(clean_alias, STANDARD_CURVES[key].standardMnemonic, clean_target, phrase)
+        key, _kind = built_in
+        existing_mnem = STANDARD_CURVES[key].standardMnemonic
+        label = _curve_label(existing_mnem)
+        return AliasValidationResult(
+            valid=False,
+            error=f"{raw_trimmed} is already recognised as {label}. You don't need to add it.",
+            mappedCurve=existing_mnem,
+        )
 
     # 2. Search every custom alias across all curves
     custom_entries = custom_aliases_list if custom_aliases_list is not None else _resolve_custom(None)
@@ -493,7 +496,22 @@ def validate_alias_for_curve(
             continue
 
         if entry_alias == clean_alias:
-            return _alias_conflict(clean_alias, entry.standardMnemonic, clean_target, "an alias for")
+            label = _curve_label(entry.standardMnemonic)
+            if entry_curve != clean_target:
+                return AliasValidationResult(
+                    valid=False,
+                    error=f"{raw_trimmed} is already mapped to {label}. Remove that mapping first if you want to change it.",
+                    mappedCurve=entry.standardMnemonic,
+                )
+            if current_user_id and entry.userId == current_user_id:
+                who = "by you"
+            else:
+                who = f"by {entry.addedBy or 'a colleague'}"
+            return AliasValidationResult(
+                valid=False,
+                error=f"{raw_trimmed} is already mapped to {label} {who}.",
+                mappedCurve=entry.standardMnemonic,
+            )
 
     return AliasValidationResult(valid=True, mappedCurve=clean_target)
 

@@ -759,7 +759,7 @@ export default function UserProfilePage() {
                   <span>NUPRC / PIA 2021 Non-Retention &amp; Right-to-Purge</span>
                 </h4>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  WellQC+ operates strictly as a transient petrophysical QC environment under NUPRC NDR Regulations and the Petroleum Industry Act (PIA) 2021. Users and workspace administrators may permanently purge any uploaded well log at any time from Well Assets or the Upload table—immediately erasing all PostgreSQL curve/report records, Cloudflare R2 raw LAS blobs, and local browser caches so unauthorized copies never persist outside NUPRC-approved repositories.
+                  WellQC+ operates strictly as a transient petrophysical QC environment under NUPRC NDR Regulations and the Petroleum Industry Act (PIA) 2021. Users and workspace administrators may permanently purge any uploaded well log at any time from Well Library or the Upload table—immediately erasing all PostgreSQL curve/report records, Cloudflare R2 raw LAS blobs, and local browser caches so unauthorized copies never persist outside NUPRC-approved repositories.
                 </p>
               </div>
 

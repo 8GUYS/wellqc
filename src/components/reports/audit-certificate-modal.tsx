@@ -414,11 +414,11 @@ function generatePrintableHTML(data: AuditCertificateData): string {
         <span>STATUS: <strong style="color: ${isTempSeal ? "#b45309" : "#047857"};">${isTempSeal ? "LOCAL PREVIEW (Temporary)" : "VERIFIED AUDIT ✓"}</strong></span>
       </div>
 
-      <!-- Section 1: Well Asset Metadata -->
+      <!-- Section 1: Well Metadata -->
       <div class="section-title">1. BOREHOLE ASSET & LICENSEE IDENTIFICATION</div>
       <table class="grid-table">
         <tr>
-          <td class="label">WELL ASSET NAME:</td>
+          <td class="label">WELL NAME:</td>
           <td class="val"><strong>${safeWellName}</strong></td>
           <td class="label">OFFICIAL API / UWI:</td>
           <td class="val">${apiNo}</td>
@@ -805,7 +805,7 @@ export function AuditCertificateModal({
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
               <div>
-                <span className="text-slate-500 block text-[10px] uppercase">Well Asset:</span>
+                <span className="text-slate-500 block text-[10px] uppercase">Well:</span>
                 <span className="text-white font-bold">{data.wellName}</span>
               </div>
               <div>

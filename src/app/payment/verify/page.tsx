@@ -259,7 +259,7 @@ function PaymentVerifyContent() {
                 className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold font-mono text-xs flex items-center justify-center space-x-1.5 transition-colors border border-slate-700"
               >
                 <UploadCloud className="w-3.5 h-3.5 text-cyan-400" />
-                <span>View Well Assets Registry</span>
+                <span>View Well Library</span>
               </Link>
             </div>
           </div>

@@ -128,7 +128,7 @@ export function BatchQueueList({
                 <Link
                   href={`/wells/${wellId}`}
                   className="px-2 py-1 rounded bg-cyan-500/15 text-cyan-300 hover:text-cyan-200 border border-cyan-500/30 text-[10px] font-mono font-bold flex items-center space-x-1 transition-colors shrink-0"
-                  title="Inspect in Well Assets"
+                  title="Open in Well Library"
                 >
                   <Eye className="w-3 h-3" />
                   <span>Inspect</span>

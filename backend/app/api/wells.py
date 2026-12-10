@@ -1432,3 +1432,45 @@ def split_las_file_into_new_well(
         "newWellName": new_well.name,
         "message": f"Split {target_file.originalName} into new well {new_well.name}.",
     }
+
+
+@router.post(
+    "/{well_id}/recheck",
+    dependencies=[Depends(RateLimitDependency(max_requests=20, window_seconds=60, action="well_recheck"))],
+)
+def recheck_single_well(
+    well_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Item 38: Re-check a well from its stored LAS file using current custom aliases."""
+    well = db.query(Well).filter(Well.id == well_id).first()
+    if not well:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Well not found.")
+    if not can_access_well(current_user, well):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to re-check this well.",
+        )
+
+    from backend.app.services.alias_service import recheck_well
+
+    try:
+        result = recheck_well(db, well, current_user)
+    except ValueError:
+        logger.warning("Re-check unavailable for well %s", well_id, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Original LAS file is not available for re-checking this well.",
+        )
+    except Exception:
+        logger.error("Failed to re-check well %s", well_id, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Couldn't re-check this well. Please try again.",
+        )
+
+    return {
+        "success": True,
+        **result,
+    }

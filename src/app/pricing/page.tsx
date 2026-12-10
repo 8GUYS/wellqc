@@ -105,7 +105,7 @@ function PricingContent() {
             href="/wells"
             className="px-3.5 py-1.5 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 text-xs font-mono font-medium transition-colors hidden sm:inline-flex"
           >
-            Well Assets
+            Well Library
           </Link>
           <Link
             href="/upload"

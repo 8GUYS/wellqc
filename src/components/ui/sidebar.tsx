@@ -98,13 +98,13 @@ export function Sidebar({ currentRole, mobileOpen = false, onCloseMobileNav }: S
       title: "Data Management",
       items: [
         { label: "Data Upload", href: "/upload", icon: UploadCloud, badge: "CWLS 2.0" },
-        { label: "Well Assets", href: "/wells", icon: Database },
+        { label: "Well Library", href: "/wells", icon: Database },
       ],
     },
     {
       title: "Engines & ML",
       items: [
-        { label: "Standardisation", href: "/standardisation", icon: Layers, badge: "RP 66" },
+        { label: "Standardisation", href: "/standardisation", icon: Layers },
         {
           label: "Quality Engine",
           href: "/qa-engine",

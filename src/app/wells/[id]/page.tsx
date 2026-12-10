@@ -49,6 +49,9 @@ function WellDetailContent({ id }: { id: string }) {
   const currentUser = useCurrentUser();
   const [detail, setDetail] = useState<WellDetailResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isRechecking, setIsRechecking] = useState(false);
+  const [recheckMessage, setRecheckMessage] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [error, setError] = useState("");
   const [targetLogDepth, setTargetLogDepth] = useState<{ depth: number; at: number } | null>(null);
   const viewerSectionRef = useRef<HTMLElement | null>(null);
@@ -132,7 +135,32 @@ function WellDetailContent({ id }: { id: string }) {
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, reloadNonce]);
+
+  const handleRecheckWell = async () => {
+    setIsRechecking(true);
+    setRecheckMessage(null);
+    setError("");
+    try {
+      const response = await fetch(`/api/wells/${encodeURIComponent(id)}/recheck`, {
+        method: "POST",
+      });
+      const res = await safeReadJson<{ summary?: string; detail?: string }>(
+        response,
+        "Couldn't re-check this well. Please try again."
+      );
+      if (!res.ok) {
+        setError(res.error || "Couldn't re-check this well. Please try again.");
+        return;
+      }
+      setRecheckMessage(res.data?.summary || "Well re-checked with your latest curve aliases.");
+      setReloadNonce((n) => n + 1);
+    } catch {
+      setError("Couldn't reach the server to re-check this well.");
+    } finally {
+      setIsRechecking(false);
+    }
+  };
 
   const well = detail?.well;
   const hasCurves = Boolean(
@@ -244,7 +272,7 @@ function WellDetailContent({ id }: { id: string }) {
             className="inline-flex items-center space-x-2 text-xs font-mono text-cyan-400 hover:underline"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to Well Assets</span>
+            <span>Back to Well Library</span>
           </Link>
 
           <Link
@@ -259,13 +287,26 @@ function WellDetailContent({ id }: { id: string }) {
         {isLoading && (
           <div className="p-12 bg-wellqc-panel border border-cyan-500/30 rounded-2xl text-center text-cyan-300 text-xs font-mono flex items-center justify-center space-x-2">
             <RefreshCw className="w-4 h-4 animate-spin text-cyan-400" />
-            <span>Loading full well asset dossier & wireline telemetry...</span>
+            <span>Loading full well dossier &amp; wireline telemetry...</span>
           </div>
         )}
 
         {error && (
           <div className="bg-red-500/10 border border-red-500/30 text-red-200 rounded-xl px-4 py-3 text-xs font-mono">
             {error}
+          </div>
+        )}
+
+        {recheckMessage && (
+          <div className="bg-emerald-500/10 border border-emerald-500/35 text-emerald-200 rounded-xl px-4 py-3 text-xs font-mono flex items-center justify-between gap-2">
+            <span>{recheckMessage}</span>
+            <button
+              type="button"
+              onClick={() => setRecheckMessage(null)}
+              className="text-emerald-300 hover:text-white text-[11px]"
+            >
+              ✕
+            </button>
           </div>
         )}
 
@@ -345,11 +386,22 @@ function WellDetailContent({ id }: { id: string }) {
                 <Link
                   href={`/standardisation?wellId=${well.id}`}
                   className="flex items-center space-x-2 px-3.5 py-2 rounded-xl bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 hover:text-purple-200 border border-purple-500/30 font-semibold text-xs transition-all hover:scale-[1.02] active:scale-[0.98]"
-                  title="Map vendor curve mnemonics to API RP 66 standard"
+                  title="Map vendor curve mnemonics to standard curve types"
                 >
                   <Layers className="w-3.5 h-3.5 text-purple-400" />
                   <span>Standardise Curves</span>
                 </Link>
+
+                <button
+                  type="button"
+                  onClick={handleRecheckWell}
+                  disabled={isRechecking}
+                  className="flex items-center space-x-2 px-3.5 py-2 rounded-xl bg-wellqc-card border border-wellqc-border hover:border-cyan-500/50 text-slate-200 hover:text-white font-semibold text-xs transition-all cursor-pointer disabled:opacity-50"
+                  title="Re-check this well from its stored LAS file using your latest aliases"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 ${isRechecking ? "animate-spin" : ""}`} />
+                  <span>{isRechecking ? "Re-checking..." : "Re-check this well"}</span>
+                </button>
 
                 <Link
                   href="/reports"
@@ -499,7 +551,7 @@ function WellDetailContent({ id }: { id: string }) {
                       <Database className="w-8 h-8 text-cyan-400 mx-auto" />
                       <h4 className="text-base font-bold text-white">No curve samples recorded</h4>
                       <p className="text-xs text-wellqc-muted font-mono">
-                        This well asset does not have curve data points stored.
+                        This well does not have curve data points stored.
                       </p>
                     </div>
                   )

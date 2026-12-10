@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { Sidebar } from "@/components/ui/sidebar";
 import { Header } from "@/components/ui/header";
+import { WorkspaceInviteBanner } from "@/components/workspace/workspace-invite-banner";
 import { AppUser, UserContext } from "@/components/layout/user-context";
 import { clearUserLocalData, fetchMe, resetMeCache } from "@/lib/user-local-data";
 
@@ -170,6 +171,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           onLogout={handleLogout}
           onToggleMobileNav={() => setMobileNavOpen((prev) => !prev)}
         />
+        <WorkspaceInviteBanner />
         <main id="main-content" className="flex-1 p-3 sm:p-4 md:p-5 pb-20 md:pb-5 bg-wellqc-dark">
           {children}
         </main>

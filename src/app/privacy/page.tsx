@@ -102,7 +102,7 @@ export default function PrivacyPolicyPage() {
             designated national repository. WellQC+ operates as a transient processing environment: we
             never mine, sell, train public models on, or redistribute customer well logs. You can
             permanently purge any individual well or batch of wells at any time from{" "}
-            <strong className="text-white">Well Assets</strong> or{" "}
+            <strong className="text-white">Well Library</strong> or{" "}
             <strong className="text-white">Data Upload</strong>, which immediately deletes both
             database records and encrypted Cloudflare R2 object blobs.
           </p>

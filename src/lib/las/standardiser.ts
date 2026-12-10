@@ -6,6 +6,11 @@ export interface CustomAliasEntry {
   addedAt: string; // ISO 8601 string
   userId?: string;
   userEmail?: string;
+  organizationId?: string | null;
+  scope?: "personal" | "company";
+  canModify?: boolean;
+  wellCount?: number;
+  suggestGlobal?: boolean;
 }
 
 export type CurveCategory =
@@ -392,23 +397,57 @@ export interface AliasValidationResult {
   mappedCurve?: string;
 }
 
+export const MAX_ALIAS_LENGTH = 255;
+
+function curveLabel(mnemonic: string): string {
+  const def = STANDARD_CURVES[mnemonic.toUpperCase()];
+  return def ? `${def.name} (${def.standardMnemonic})` : mnemonic;
+}
+
+/**
+ * Suggests a standard curve type from a LAS curve's unit (Item 39).
+ */
+export function suggestStandardCurveByUnit(unit: string): StandardCurveDef | null {
+  const cleanUnit = (unit || "").trim().toUpperCase();
+  if (!cleanUnit) return null;
+  for (const [key, def] of Object.entries(STANDARD_CURVES)) {
+    if (key === "DEPTH" && STANDARD_CURVES["DEPT"]) continue;
+    if (def.category === "DEPTH") continue;
+    if (
+      def.standardUnit.toUpperCase() === cleanUnit ||
+      def.acceptableUnits.some((u) => u.toUpperCase() === cleanUnit)
+    ) {
+      return def;
+    }
+  }
+  return null;
+}
+
 /**
  * Validates whether a new or edited alias conflicts with ANY curve's alias list (built-in or custom).
- * Returns an inline error string if already claimed by a different curve:
- * "{alias} is already mapped to {otherCurve}. Remove or choose a different alias."
+ * Item 48: accepts any characters (trimmed, compared case-insensitively) up to 255 characters.
+ * Item 47: returns plain, consistent refusal messages matching the backend.
  */
 export function validateAliasForCurve(
   alias: string,
   targetCurve: string,
   editingAlias?: string,
-  customAliasesList?: CustomAliasEntry[]
+  customAliasesList?: CustomAliasEntry[],
+  currentUserId?: string
 ): AliasValidationResult {
-  const cleanAlias = alias.trim().toUpperCase();
-  const cleanTargetRaw = targetCurve.trim().toUpperCase();
+  const rawTrimmed = (alias || "").trim();
+  const cleanAlias = rawTrimmed.toUpperCase();
+  const cleanTargetRaw = (targetCurve || "").trim().toUpperCase();
   const cleanTarget = cleanTargetRaw === "DEPTH" ? "DEPT" : cleanTargetRaw;
 
   if (!cleanAlias) {
-    return { valid: false, error: "Alias cannot be empty." };
+    return { valid: false, error: "Type the curve name used in your LAS file." };
+  }
+  if (rawTrimmed.length > MAX_ALIAS_LENGTH) {
+    return {
+      valid: false,
+      error: "That name is too long. Curve names can be up to 255 characters.",
+    };
   }
 
   const cleanEditing = editingAlias?.trim().toUpperCase();
@@ -418,69 +457,47 @@ export function validateAliasForCurve(
     if (key === "DEPTH" && STANDARD_CURVES["DEPT"]) continue;
     const curveMnem = def.standardMnemonic.toUpperCase();
 
-    // Check if alias matches standard mnemonic directly
-    if (cleanAlias === curveMnem || cleanAlias === key.toUpperCase()) {
-      if (curveMnem !== cleanTarget && key.toUpperCase() !== cleanTarget) {
-        return {
-          valid: false,
-          error: `${cleanAlias} is already mapped to ${def.standardMnemonic}. Remove or choose a different alias.`,
-          mappedCurve: def.standardMnemonic,
-        };
-      } else {
-        return {
-          valid: false,
-          error: `${cleanAlias} is already the standard mnemonic for ${def.standardMnemonic}.`,
-          mappedCurve: def.standardMnemonic,
-        };
-      }
-    }
-
-    // Check built-in aliases
-    for (const builtIn of def.aliases) {
-      const cleanBuiltIn = builtIn.trim().toUpperCase();
-      if (cleanBuiltIn === cleanAlias) {
-        if (curveMnem !== cleanTarget && key.toUpperCase() !== cleanTarget) {
-          return {
-            valid: false,
-            error: `${cleanAlias} is already mapped to ${def.standardMnemonic}. Remove or choose a different alias.`,
-            mappedCurve: def.standardMnemonic,
-          };
-        } else {
-          return {
-            valid: false,
-            error: `${cleanAlias} is already a built-in alias for ${def.standardMnemonic}.`,
-            mappedCurve: def.standardMnemonic,
-          };
-        }
-      }
+    if (
+      cleanAlias === curveMnem ||
+      cleanAlias === key.toUpperCase() ||
+      def.aliases.some((b) => b.trim().toUpperCase() === cleanAlias)
+    ) {
+      return {
+        valid: false,
+        error: `${rawTrimmed} is already recognised as ${curveLabel(def.standardMnemonic)}. You don't need to add it.`,
+        mappedCurve: def.standardMnemonic,
+      };
     }
   }
 
-  // 2. Search every custom alias (built-in checked above, now custom across all curves)
+  // 2. Search every custom alias across all curves
   const customEntries = customAliasesList || getCustomAliases();
   for (const entry of customEntries) {
     const entryAlias = entry.alias.trim().toUpperCase();
     const entryCurve = entry.standardMnemonic.trim().toUpperCase();
 
-    // If editing self, skip
     if (cleanEditing && entryAlias === cleanEditing && entryCurve === cleanTarget) {
       continue;
     }
 
     if (entryAlias === cleanAlias) {
+      const label = curveLabel(entry.standardMnemonic);
       if (entryCurve !== cleanTarget) {
         return {
           valid: false,
-          error: `${cleanAlias} is already mapped to ${entry.standardMnemonic}. Remove or choose a different alias.`,
-          mappedCurve: entry.standardMnemonic,
-        };
-      } else {
-        return {
-          valid: false,
-          error: `${cleanAlias} is already an alias for ${entry.standardMnemonic}.`,
+          error: `${rawTrimmed} is already mapped to ${label}. Remove that mapping first if you want to change it.`,
           mappedCurve: entry.standardMnemonic,
         };
       }
+      const who =
+        currentUserId && entry.userId === currentUserId
+          ? "by you"
+          : `by ${entry.addedBy || "a colleague"}`;
+      return {
+        valid: false,
+        error: `${rawTrimmed} is already mapped to ${label} ${who}.`,
+        mappedCurve: entry.standardMnemonic,
+      };
     }
   }
 

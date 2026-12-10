@@ -90,14 +90,14 @@ describe("Mnemonic Standardisation & Aliasing Engine", () => {
     it("rejects empty alias", () => {
       const result = validateAliasForCurve("", "GR");
       expect(result.valid).toBe(false);
-      expect(result.error).toContain("cannot be empty");
+      expect(result.error).toContain("Type the curve name");
     });
 
     it("prevents assigning an alias already mapped to another curve", () => {
       // RHOB is a standard curve, cannot be assigned as alias to GR
       const result = validateAliasForCurve("RHOB", "GR");
       expect(result.valid).toBe(false);
-      expect(result.error).toContain("already mapped");
+      expect(result.error).toContain("already recognised");
     });
   });
 });

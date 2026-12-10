@@ -60,13 +60,13 @@ def test_falls_back_cleanly_for_custom_mnemonics():
 def test_blocks_adding_another_standard_curve_mnemonic():
     validation = validate_alias_for_curve("RT", "CALI")
     assert validation.valid is False
-    assert validation.error == "RT is already mapped to RT. Remove or choose a different alias."
+    assert validation.error == "RT is already recognised as True Deep Resistivity (RT). You don't need to add it."
     assert validation.mappedCurve == "RT"
 
 def test_blocks_adding_builtin_alias_already_claimed():
     validation = validate_alias_for_curve("ILD", "CALI")
     assert validation.valid is False
-    assert validation.error == "ILD is already mapped to RT. Remove or choose a different alias."
+    assert validation.error == "ILD is already recognised as True Deep Resistivity (RT). You don't need to add it."
     assert validation.mappedCurve == "RT"
 
 def test_blocks_adding_custom_alias_already_claimed():
@@ -80,5 +80,5 @@ def test_blocks_adding_custom_alias_already_claimed():
 
     validation = validate_alias_for_curve("MY_GAMMA_TOOL", "RHOB", custom_aliases_list=[custom_entry])
     assert validation.valid is False
-    assert validation.error == "MY_GAMMA_TOOL is already mapped to GR. Remove or choose a different alias."
+    assert validation.error == "MY_GAMMA_TOOL is already mapped to Gamma Ray (GR). Remove that mapping first if you want to change it."
     assert validation.mappedCurve == "GR"

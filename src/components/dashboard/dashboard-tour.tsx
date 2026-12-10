@@ -69,7 +69,7 @@ const TOUR_STEPS: TourStep[] = [
     highlights: [
       "Frictionless Drag & Drop or File Browser Ingestion",
       "Real-time Syntax, Header & Null Value Verification",
-      "Well Assets Registry with Direct QA Repair Shortcuts",
+      "Well Library with Direct QA Repair Shortcuts",
     ],
     actionLink: {
       href: "/upload",
@@ -80,7 +80,7 @@ const TOUR_STEPS: TourStep[] = [
   },
   {
     id: "well-assets",
-    title: "2. Subsurface Well Assets Registry",
+    title: "2. Subsurface Well Library",
     badge: "Module 2: Asset Governance",
     icon: <Database className="w-5 h-5 text-cyan-400" />,
     description:
@@ -93,7 +93,7 @@ const TOUR_STEPS: TourStep[] = [
     ],
     actionLink: {
       href: "/wells",
-      label: "Explore Well Assets Registry",
+      label: "Explore Well Library",
     },
     tips: "Every cleaned well log can be uploaded directly from the Quality Engine to appear permanently in this registry.",
     preferredPlacement: "center",
@@ -219,7 +219,7 @@ const TOUR_STEPS: TourStep[] = [
       "You now know your way around WellQC+. You can relaunch this context-aware guide anytime by clicking 'Tour Guide' in the top navigation bar—it will automatically open on the module matching your current page.",
     highlights: [
       "Data Ingestion Workstation: /upload",
-      "Well Assets & 3D Borehole: /wells",
+      "Well Library & 3D Borehole: /wells",
       "Mnemonic Normalisation: /standardisation",
       "Quality Engine & Live 3D QA: /qa-engine",
       "Compliance Reports: /reports",
@@ -784,14 +784,14 @@ function IngestionSimulator() {
   );
 }
 
-/** 3. Well Assets Dossier Simulator */
+/** 3. Well Library Dossier Simulator */
 function WellAssetsSimulator() {
   const [tab, setTab] = useState<"SPECS" | "CURVES" | "GRADE">("SPECS");
 
   return (
     <div className="bg-slate-950/70 p-3 sm:p-3.5 rounded-2xl border border-cyan-500/30 space-y-2.5">
       <div className="flex items-center justify-between text-[10px] font-mono font-bold uppercase">
-        <span className="text-cyan-400">Well Asset Dossier:</span>
+        <span className="text-cyan-400">Well Dossier:</span>
         <span className="text-emerald-400">Status: Registered</span>
       </div>
 
@@ -1320,7 +1320,7 @@ function PricingTierSimulator() {
 function LaunchpadSimulator({ onLaunch }: { onLaunch: () => void }) {
   const workspaces = [
     { label: "Data Ingestion", href: "/upload", icon: UploadCloud, color: "text-cyan-400" },
-    { label: "Well Assets", href: "/wells", icon: Database, color: "text-blue-400" },
+    { label: "Well Library", href: "/wells", icon: Database, color: "text-blue-400" },
     { label: "Standardisation", href: "/standardisation", icon: Layers, color: "text-purple-400" },
     { label: "Quality Engine", href: "/qa-engine", icon: Wrench, color: "text-amber-400" },
     { label: "Analytics Hub", href: "/analytics", icon: Activity, color: "text-emerald-400" },

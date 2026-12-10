@@ -325,6 +325,7 @@ class CustomAlias(Base):
     userId = Column(String, ForeignKey("User.id", ondelete="CASCADE"), nullable=False, index=True)
     userEmail = Column(String, nullable=True, index=True)
     organizationId = deferred(Column(String, ForeignKey("Organization.id", ondelete="SET NULL"), nullable=True, index=True))
+    suggestGlobal = deferred(Column(Boolean, default=False, nullable=True))
 
     createdAt = Column(DateTime, default=now_utc, nullable=False)
     updatedAt = Column(DateTime, default=now_utc, onupdate=now_utc, nullable=False)

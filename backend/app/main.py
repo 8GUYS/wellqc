@@ -166,6 +166,7 @@ async def lifespan(app: FastAPI):
             conn.execute(text('CREATE INDEX IF NOT EXISTS "Well_organizationId_idx" ON "Well"("organizationId");'))
 
             conn.execute(text('ALTER TABLE "CustomAlias" ADD COLUMN IF NOT EXISTS "organizationId" TEXT REFERENCES "Organization"("id") ON DELETE SET NULL;'))
+            conn.execute(text('ALTER TABLE "CustomAlias" ADD COLUMN IF NOT EXISTS "suggestGlobal" BOOLEAN DEFAULT FALSE;'))
             conn.execute(text('CREATE INDEX IF NOT EXISTS "CustomAlias_organizationId_idx" ON "CustomAlias"("organizationId");'))
 
             conn.execute(text('ALTER TABLE "ClientInvite" ADD COLUMN IF NOT EXISTS "organizationId" TEXT REFERENCES "Organization"("id") ON DELETE SET NULL;'))

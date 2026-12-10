@@ -518,14 +518,14 @@ export function WellTable({
             <div>
               <div className="flex items-center space-x-2">
                 <h1 className="text-xl font-bold font-mono text-white tracking-tight">
-                  Well Assets Management
+                  Well Library
                 </h1>
                 <span className="text-[10px] font-mono px-2.5 py-0.5 rounded-full bg-cyan-500/10 text-cyan-300 border border-cyan-500/30 font-bold uppercase">
                   {summary.totalWells} Total Wells
                 </span>
               </div>
               <p className="text-xs text-slate-400 font-mono mt-0.5">
-                Central subsurface repository. Inspect wireline curves, manage logs, and track petrophysical asset quality.
+                Every well you have uploaded. Open a well to view its curves, quality report and header.
               </p>
             </div>
           </div>
@@ -668,7 +668,7 @@ export function WellTable({
       {mode === "library" && (
         <section aria-label="Well Repository Metrics" className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
           <div className="p-4 rounded-2xl bg-wellqc-panel border border-wellqc-border font-mono shadow-md">
-            <span className="text-[10px] text-slate-400 uppercase font-semibold block">Total Well Assets</span>
+            <span className="text-[10px] text-slate-400 uppercase font-semibold block">Total Wells</span>
             <div className="text-2xl font-black text-white mt-1">
               {summary.totalWells} <span className="text-xs text-slate-400 font-normal">Registered</span>
             </div>
@@ -806,7 +806,7 @@ export function WellTable({
         {isLoading && !hasLoadedOnce ? (
           <div className="p-12 text-center text-cyan-300 text-xs font-mono flex items-center justify-center space-x-2">
             <RefreshCw className="w-4 h-4 animate-spin text-cyan-400" aria-hidden="true" />
-            <span>Loading well assets...</span>
+            <span>Loading wells...</span>
           </div>
         ) : initialError && !hasLoadedOnce ? (
           <div className="p-8 text-center text-red-300 text-xs font-mono space-y-2">
@@ -825,13 +825,13 @@ export function WellTable({
             <FileText className="w-8 h-8 text-slate-400 mx-auto" aria-hidden="true" />
             <div className="text-sm font-bold text-white font-mono">
               {debouncedQuery || gradeFilter !== "ALL"
-                ? "No matching well assets found"
+                ? "No matching wells found"
                 : "No wells registered yet"}
             </div>
             <p className="text-xs text-slate-400 font-mono max-w-md mx-auto">
               {debouncedQuery || gradeFilter !== "ALL"
                 ? "Try adjusting your search criteria or clearing filters above."
-                : "Upload a LAS well log on the Data Upload page to begin auditing and tracking your well assets."}
+                : "Upload a LAS well log on the Data Upload page to begin auditing and tracking your wells."}
             </p>
           </div>
         ) : (
@@ -859,7 +859,7 @@ export function WellTable({
                       </button>
                     )}
                   </th>
-                  <th className="p-3 min-w-[190px]">Well Asset &amp; File</th>
+                  <th className="p-3 min-w-[190px]">Well &amp; File</th>
                   <th className="p-3 min-w-[130px]">Operator &amp; Field</th>
                   <th className="p-3 min-w-[130px]">Depth Interval</th>
                   <th className="p-3 min-w-[105px]">Curves / Points</th>

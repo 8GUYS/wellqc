@@ -1615,7 +1615,7 @@ export default function QAEngineWorkspace() {
                 className="w-full bg-wellqc-dark border border-wellqc-border rounded-xl px-3.5 py-2.5 text-xs font-mono text-white focus:outline-none focus:border-cyan-500"
               >
                 <option value="ACTIVE_UPLOAD">Active upload (recently uploaded file)</option>
-                <option value="DATABASE_WELL">Saved well assets (stored in system)</option>
+                <option value="DATABASE_WELL">Saved wells (stored in system)</option>
               </select>
             </div>
 
@@ -1643,9 +1643,9 @@ export default function QAEngineWorkspace() {
                   className="w-full bg-wellqc-dark border border-wellqc-border rounded-xl px-3.5 py-2.5 text-xs font-mono text-white focus:outline-none focus:border-cyan-500"
                 >
                   {isLoadingWells ? (
-                    <option value="">Loading saved well assets...</option>
+                    <option value="">Loading saved wells...</option>
                   ) : dbWells.length === 0 ? (
-                    <option value="">No saved well assets found</option>
+                    <option value="">No saved wells found</option>
                   ) : (
                     dbWells.map((w) => (
                       <option key={w.id} value={w.id}>
@@ -1663,11 +1663,11 @@ export default function QAEngineWorkspace() {
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-bold text-white font-mono">
-                  {hasSelectedWell ? wellName : "No Well Asset Selected"}
+                  {hasSelectedWell ? wellName : "No Well Selected"}
                 </span>
                 {hasSelectedWell && (
                   <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-                    {sourceChoice === "ACTIVE_UPLOAD" ? "Active upload" : "Saved well asset"}
+                    {sourceChoice === "ACTIVE_UPLOAD" ? "Active upload" : "Saved well"}
                   </span>
                 )}
               </div>
@@ -1695,12 +1695,12 @@ export default function QAEngineWorkspace() {
                 </div>
               ) : (
                 <p className="text-xs text-slate-400 font-mono">
-                  Select a well asset above or upload a LAS file to inspect anomalies and perform automated petrophysical cleaning.
+                  Select a well above or upload a LAS file to inspect anomalies and perform automated petrophysical cleaning.
                 </p>
               )}
             </div>
 
-            {/* Current Quality Score Badge (Only displayed when a well asset is selected) */}
+            {/* Current Quality Score Badge (Only displayed when a well is selected) */}
             {hasSelectedWell && currentScore !== null && currentGrade !== null ? (
               <div className="flex items-center gap-3 shrink-0 self-start md:self-auto border-t md:border-t-0 md:border-l border-wellqc-border/60 pt-3 md:pt-0 md:pl-5">
                 <div className="text-right">
@@ -2622,7 +2622,7 @@ export default function QAEngineWorkspace() {
                     ? "bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400/50"
                     : "bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 shadow-emerald-950/40"
                 }`}
-                title="Save calibrated, repaired curves directly into your persistent Well Assets"
+                title="Save calibrated, repaired curves directly into your Well Library"
               >
                 {isUploadingToDb ? (
                   <>
@@ -2706,7 +2706,7 @@ export default function QAEngineWorkspace() {
                       </span>
                     </div>
                     <p className="text-slate-300 text-[11px] mt-0.5">
-                      Saved as <strong className="text-emerald-300">{uploadSuccessWell.name}</strong> in your central Well Assets.
+                      Saved as <strong className="text-emerald-300">{uploadSuccessWell.name}</strong> in your Well Library.
                     </p>
                   </div>
                 </div>
@@ -2724,7 +2724,7 @@ export default function QAEngineWorkspace() {
                     className="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold text-xs flex items-center gap-1.5 transition-all"
                   >
                     <Database className="w-3.5 h-3.5 text-cyan-400" />
-                    <span>Well Assets</span>
+                    <span>Well Library</span>
                     <ArrowRight className="w-3 h-3" />
                   </Link>
                 </div>

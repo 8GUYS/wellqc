@@ -93,7 +93,7 @@ export default function OfflinePage() {
             <p className="text-[11px] text-wellqc-muted leading-normal">
               For subsurface data confidentiality, proprietary LAS well logs and
               live QA telemetry are not cached offline on this device. Reconnect
-              to upload, inspect, or export well assets.
+              to upload, inspect, or export wells.
             </p>
           </div>
         </div>

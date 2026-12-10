@@ -913,7 +913,7 @@ function ReportsContent() {
               </div>
               <div>
                 <span className="text-xs font-mono font-bold text-white">
-                  {selectedReportIds.length} well asset{selectedReportIds.length === 1 ? "" : "s"} selected
+                  {selectedReportIds.length} well{selectedReportIds.length === 1 ? "" : "s"} selected
                 </span>
                 <p className="text-[11px] text-cyan-300/80 font-mono">
                   Multi-well batch export bundles cleaned LAS 2.0 files + signed cryptographic audit manifests
@@ -988,7 +988,7 @@ function ReportsContent() {
                       className="w-4 h-4 rounded bg-slate-900 border-slate-700 text-cyan-500 focus:ring-cyan-500/40 accent-cyan-400 cursor-pointer disabled:opacity-30"
                     />
                   </th>
-                  <th className="py-3 px-4">Well Asset</th>
+                  <th className="py-3 px-4">Well</th>
                   <th className="py-3 px-4">Timestamp</th>
                   <th className="py-3 px-4">QA Grade</th>
                   <th className="py-3 px-4">Score</th>

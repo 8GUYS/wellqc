@@ -329,7 +329,7 @@ const PERMISSION_MATRIX: PermissionDef[] = [
   },
   {
     category: "Database & Asset Governance",
-    name: "Personal Well Asset Management",
+    name: "Personal Well Management",
     scope: "WORKSPACE",
     description: "View, search, edit, and organize owned well master assets, curves, and attached logging runs.",
     roles: { ADMIN: true, USER: true },
@@ -343,16 +343,16 @@ const PERMISSION_MATRIX: PermissionDef[] = [
   },
   {
     category: "Database & Asset Governance",
-    name: "Personal Well Asset Deletion",
+    name: "Personal Well Deletion",
     scope: "WORKSPACE",
-    description: "Delete personally owned well assets, curves, reports, and associated LAS files.",
+    description: "Delete personally owned wells, curves, reports, and associated LAS files.",
     roles: { ADMIN: true, USER: true },
   },
   {
     category: "Database & Asset Governance",
     name: "Global Cross-Tenant Well Governance",
     scope: "GLOBAL",
-    description: "View, inspect, audit, and permanently delete well assets across all user and organization accounts.",
+    description: "View, inspect, audit, and permanently delete wells across all user and organization accounts.",
     roles: { ADMIN: true, USER: false },
   },
   {
@@ -2326,7 +2326,7 @@ export default function AdminPanelPage() {
                     </div>
                     <p className="text-[11px] text-slate-400 leading-relaxed">
                       <strong className="text-slate-200">ADMIN:</strong> Global governance, tenant user provisioning, cross-account inspection, email config, webhooks, and system audit trails.<br/>
-                      <strong className="text-slate-200">USER:</strong> Full subsurface workstation autonomy—ingestion, standardisation, QA anomaly repair, and personal well asset management.
+                      <strong className="text-slate-200">USER:</strong> Full subsurface workstation autonomy—ingestion, standardisation, QA anomaly repair, and personal well management.
                     </p>
                   </div>
                   <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 space-y-1">

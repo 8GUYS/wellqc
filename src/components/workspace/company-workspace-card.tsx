@@ -197,7 +197,21 @@ export function CompanyWorkspaceCard() {
     setSubmitting(true);
     setStatusMsg(null);
     try {
-      const res = await fetch("/api/organization", { method: "DELETE" });
+      // Pillar 3 (HITL): Step 1 — preview disband impact & acquire single-use signed approval token
+      const previewRes = await fetch("/api/organization/disband/preview", { method: "POST" });
+      const previewJson = await previewRes.json();
+      if (!previewRes.ok || !previewJson.approvalToken) {
+        throw new Error(previewJson.detail || "Failed to obtain approval token to disband workspace.");
+      }
+
+      // Pillar 3 (HITL): Step 2 — execute with signed approval token
+      const res = await fetch("/api/organization", {
+        method: "DELETE",
+        headers: {
+          "X-Approval-Token": previewJson.approvalToken,
+          "X-Require-Approval": "1",
+        },
+      });
       const json = await res.json();
       if (!res.ok) throw new Error(json.detail || "Failed to disband workspace.");
       setStatusMsg({ type: "success", text: json.message || "Workspace disbanded." });

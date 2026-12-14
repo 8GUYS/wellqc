@@ -28,6 +28,7 @@ from typing import Any
 from types import SimpleNamespace
 import httpx
 
+from backend.app.core.ai_containment import sanitize_webhook_payload
 from backend.app.core.ssrf import SSRFValidationError, validate_safe_url
 
 logger = logging.getLogger("uvicorn.error")
@@ -65,8 +66,9 @@ async def _dispatch_to_subscriber(
     Deliver a signed webhook to a single subscriber URL.
     Retries up to _MAX_RETRIES times on non-2xx or connection errors.
     """
+    safe_payload = sanitize_webhook_payload(event, payload)
     body = json.dumps(
-        {"event": event, "timestamp": datetime.now(timezone.utc).isoformat(), "data": payload},
+        {"event": event, "timestamp": datetime.now(timezone.utc).isoformat(), "data": safe_payload},
         default=str,
     ).encode("utf-8")
 

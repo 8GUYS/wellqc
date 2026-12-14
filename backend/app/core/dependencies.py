@@ -58,7 +58,12 @@ def _resolve_session_user(
     session_data = read_session_token(token)
     if not session_data or "id" not in session_data:
         return None
-    
+
+    # Attach least-privilege capability metadata to request.state (Pillar 2)
+    raw_scopes = session_data.get("scopes")
+    request.state.token_scopes = set(raw_scopes) if isinstance(raw_scopes, list) else None
+    request.state.actor_type = str(session_data.get("actorType") or "human")
+
     try:
         return db.query(User).filter(User.id == session_data["id"]).first()
     except Exception as e:

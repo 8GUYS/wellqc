@@ -40,15 +40,26 @@ OWNER_COL = {
 RLS_TABLES = list(OWNER_COL) + ["ActivityLog"]
 NO_RLS_TABLES = ["User", "SystemSetting", "Field", "Operator"]
 EXPECTED_POLICIES = {t: [t.lower() + "_isolation"] for t in OWNER_COL}
+EXPECTED_POLICIES["LASFile"].append("lasfile_insert_actor")
+EXPECTED_POLICIES["Curve"].append("curve_insert_actor")
+EXPECTED_POLICIES["QualityReport"].append("qualityreport_insert_actor")
+EXPECTED_POLICIES["Anomaly"].append("anomaly_insert_actor")
 EXPECTED_POLICIES["ActivityLog"] = ["activitylog_insert", "activitylog_select"]
 
 RLS_VIOLATION = "42501"  # insufficient_privilege: "new row violates row-level security policy"
 
-_SET_CTX = text("select set_config('app.user_id', :u, true), set_config('app.is_admin', :a, true)")
+_SET_CTX = text(
+    "select set_config('app.user_id', :u, true), "
+    "set_config('app.is_admin', :a, true), "
+    "set_config('app.org_id', :o, true)"
+)
 
 
-def set_ctx(conn, user_id="", admin=False):
-    conn.execute(_SET_CTX, {"u": user_id, "a": "true" if admin else "false"})
+def set_ctx(conn, user_id="", admin=False, org_id=""):
+    conn.execute(
+        _SET_CTX,
+        {"u": user_id, "a": "true" if admin else "false", "o": org_id},
+    )
 
 
 def uid():
@@ -84,8 +95,11 @@ def fx(engine):
     """Run-scoped shared rows (Field and Operator have no RLS) and three users."""
     run = uuid.uuid4().hex[:8]
     f = {"run": run, "field": f"rlstest-field-{run}", "operator": f"rlstest-op-{run}",
-         "A": uid(), "B": uid(), "ADMIN": uid(), "C": uid()}
+         "A": uid(), "B": uid(), "ADMIN": uid(), "C": uid(), "org": uid()}
     with engine.begin() as c:
+        c.execute(text(
+            'insert into "Organization"(id,name,slug) values (:i,:n,:s)'
+        ), {"i": f["org"], "n": f"rlstest-org-{run}", "s": f"rlstest-org-{run}"})
         c.execute(text('insert into "Field"(id,name,basin,country) values (:i,:n,\'rlstest\',\'NG\')'),
                   {"i": uid(), "n": f["field"]})
         c.execute(text('insert into "Operator"(id,name) values (:i,:n)'), {"i": uid(), "n": f["operator"]})
@@ -95,6 +109,8 @@ def fx(engine):
                 '"isEmailVerified","createdAt","updatedAt") '
                 "values (:i,:e,:n,'x',:r,'FREE',0,true,now(),now())"),
                 {"i": f[key], "e": f"rlstest-{key.lower()}-{run}@example.invalid", "n": f"rlstest {key}", "r": role})
+        c.execute(text('update "User" set "organizationId" = :org where id in (:a, :b)'),
+                  {"org": f["org"], "a": f["A"], "b": f["B"]})
     yield f
     # Teardown: deleting the users cascades to their data (Q4 A); then the shared rows.
     try:
@@ -103,6 +119,7 @@ def fx(engine):
                 c.execute(text('delete from "User" where id = :i'), {"i": f[key]})
             c.execute(text('delete from "Field" where name = :n'), {"n": f["field"]})
             c.execute(text('delete from "Operator" where name = :n'), {"n": f["operator"]})
+            c.execute(text('delete from "Organization" where id = :i'), {"i": f["org"]})
     except Exception as e:  # pragma: no cover
         print(f"WARNING: teardown of rlstest rows failed, clean up manually (run {run}): {e}")
     if OWNER_URL:
@@ -220,6 +237,26 @@ def test_t4_no_context_insert_is_rejected(engine, fx, trees, table):
         with engine.begin() as c:
             insert_row(c, table, fx["A"], fx, trees["A"])
     assert e.value.orig.pgcode == RLS_VIOLATION
+
+
+@pytest.mark.parametrize("table", ["LASFile", "Curve", "QualityReport", "Anomaly"])
+def test_t4_actor_cannot_insert_under_an_inaccessible_parent(engine, fx, trees, table):
+    with pytest.raises(DBAPIError) as e:
+        with engine.begin() as c:
+            set_ctx(c, fx["A"])
+            insert_row(c, table, fx["A"], fx, trees["B"])
+    assert e.value.orig.pgcode == RLS_VIOLATION
+
+
+@pytest.mark.parametrize("table", ["LASFile", "Curve", "QualityReport", "Anomaly"])
+def test_t4_teammate_can_insert_under_a_shared_parent(engine, fx, trees, table):
+    with engine.begin() as c:
+        set_ctx(c, fx["B"])
+        c.execute(text('update "Well" set "organizationId" = :org where id = :well'),
+                  {"org": fx["org"], "well": trees["B"]["Well"]})
+        set_ctx(c, fx["A"], org_id=fx["org"])
+        assert count_ids(c, "Well", [trees["B"]["Well"]]) == 1
+        insert_row(c, table, fx["A"], fx, trees["B"])
 
 
 def test_t4_user_cannot_hand_a_row_to_someone_else(engine, fx, trees):

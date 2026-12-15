@@ -9,14 +9,16 @@ company workspace for solo accounts, and invite teammates into the same org.
 from datetime import datetime, timedelta, timezone
 import secrets
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
 
+from backend.app.core.capabilities import SCOPE_ORG_ADMIN, require_scope
 from backend.app.core.config import settings
 from backend.app.core.database import get_db
 from backend.app.core.dependencies import get_current_user
+from backend.app.core.hitl import issue_approval_token, verify_and_consume_approval_token
 from backend.app.core.rate_limit import RateLimitDependency
 from backend.app.core.security import normalize_role
 from backend.app.core.tenancy import (
@@ -865,13 +867,55 @@ def revoke_workspace_invite(
     }
 
 
+@router.post(
+    "/disband/preview",
+    dependencies=[Depends(RateLimitDependency(max_requests=10, window_seconds=60, action="org_disband_preview"))],
+)
+def preview_disband_workspace(
+    current_user: User = Depends(require_scope(SCOPE_ORG_ADMIN, allow_agent=False)),
+    db: Session = Depends(get_db),
+):
+    """Pillar 3 (HITL): Preview workspace disband blast radius and issue signed approval token."""
+    org = _require_org_admin(current_user, db)
+    member_count = db.query(User).filter(User.organizationId == org.id).count()
+    well_count = db.query(Well).filter(Well.organizationId == org.id).count()
+    alias_count = db.query(CustomAlias).filter(CustomAlias.organizationId == org.id).count()
+
+    approval = issue_approval_token(
+        user_id=current_user.id,
+        action="DISBAND_WORKSPACE",
+        target_payload={"orgId": org.id},
+    )
+    return {
+        "organizationId": org.id,
+        "organizationName": org.name,
+        "memberCount": member_count,
+        "sharedWellCount": well_count,
+        "sharedAliasCount": alias_count,
+        "summary": (
+            f"Will disband '{org.name}' and detach {member_count} member(s), "
+            f"{well_count} shared well(s), and {alias_count} shared alias(es)."
+        ),
+        **approval,
+    }
+
+
 @router.delete("")
 def delete_company_workspace(
-    current_user: User = Depends(get_current_user),
+    x_approval_token: Optional[str] = Header(None, alias="X-Approval-Token"),
+    x_require_approval: Optional[str] = Header(None, alias="X-Require-Approval"),
+    current_user: User = Depends(require_scope(SCOPE_ORG_ADMIN, allow_agent=False)),
     db: Session = Depends(get_db),
 ):
     """Disband and delete the Company Workspace while preserving all user wells and aliases."""
     org = _require_org_admin(current_user, db)
+    if x_approval_token is not None or (x_require_approval or "").strip() == "1":
+        verify_and_consume_approval_token(
+            token=x_approval_token,
+            user_id=current_user.id,
+            action="DISBAND_WORKSPACE",
+            target_payload={"orgId": org.id},
+        )
     org_name = org.name
     org_id = org.id
 

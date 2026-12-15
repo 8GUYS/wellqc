@@ -89,6 +89,7 @@ def auth_cookie(client):
 @pytest.mark.parametrize(
     "method,path,payload",
     [
+        ("GET", "/api/standardisation/curves", None),
         ("GET", "/api/standardisation/aliases", None),
         ("POST", "/api/standardisation/aliases", {"alias": "GR_X", "standardMnemonic": "GR"}),
         ("PUT", "/api/standardisation/aliases", {"standardMnemonic": "GR", "oldAlias": "GR_X", "newAlias": "GR_Y"}),
@@ -136,6 +137,8 @@ def test_owasp_security_headers_present(client):
     assert "Permissions-Policy" in res.headers
     assert "camera=()" in res.headers["Permissions-Policy"]
     assert res.headers.get("Referrer-Policy") == "strict-origin-when-cross-origin"
+    assert "x-powered-by" not in res.headers
+    assert "server" not in res.headers
 
 
 def test_sqli_payload_blocked_on_login(client):

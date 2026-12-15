@@ -436,6 +436,7 @@ def verify_email(token: str, response: Response, db: Session = Depends(get_db)):
     }
 
 
+# ziora: public
 @router.post("/resend-verification", dependencies=[Depends(RateLimitDependency(max_requests=10, window_seconds=60, action="resend_verification"))])
 def resend_verification(req: ResendVerificationRequest, request: Request, db: Session = Depends(get_db)):
     """

@@ -88,9 +88,19 @@ def auth_cookie(user: User):
 # 1. Plan Catalog Tests
 # ============================================================================
 
-def test_get_plans_catalog(client):
-    """Verify that plans catalog exposes authoritative pricing without exposing secrets."""
+def test_get_plans_requires_authentication(client):
+    """Anonymous callers must be rejected with 401."""
     response = client.get("/api/payments/plans")
+    assert response.status_code == 401
+
+
+def test_get_plans_catalog(client):
+    """Verify that plans catalog exposes authoritative pricing to authenticated users without exposing secrets."""
+    db = TestingSessionLocal()
+    user = create_test_user(db)
+    db.close()
+
+    response = client.get("/api/payments/plans", cookies=auth_cookie(user))
     assert response.status_code == 200
     data = response.json()
     assert "plans" in data

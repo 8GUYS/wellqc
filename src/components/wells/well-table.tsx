@@ -471,9 +471,28 @@ export function WellTable({
     setIsBulkDeleting(true);
     setFeedback(null);
     try {
-      const response = await fetch("/api/wells/bulk-delete", {
+      // Pillar 3 (HITL): Step 1 — request server blast-radius preview & single-use signed approval token
+      const previewRes = await fetch("/api/wells/bulk-delete/preview", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ wellIds: idsToDelete }),
+      });
+      const preview = await safeReadJson<{ approvalToken?: string }>(
+        previewRes,
+        "You can only delete wells you uploaded."
+      );
+      if (!preview.ok || !preview.data?.approvalToken) {
+        throw new Error(preview.error || "Unable to obtain human approval token for bulk delete.");
+      }
+
+      // Pillar 3 (HITL): Step 2 — execute with signed approval token bound to exact well IDs
+      const response = await fetch("/api/wells/bulk-delete", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Approval-Token": preview.data.approvalToken,
+          "X-Require-Approval": "1",
+        },
         body: JSON.stringify({ wellIds: idsToDelete }),
       });
       const res = await safeReadJson<{ deletedCount?: number; message?: string }>(

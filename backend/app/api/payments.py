@@ -37,9 +37,9 @@ router = APIRouter(prefix="/api/payments", tags=["payments"])
 
 
 @router.get("/plans", response_model=PlansCatalogResponse)
-def get_plans():
+def get_plans(current_user: User = Depends(get_current_user)):
     """
-    Returns the authoritative public plans catalog and Paystack public key.
+    Returns the authoritative plans catalog and Paystack public key for authenticated users.
     """
     plans = get_plan_catalog()
     return PlansCatalogResponse(

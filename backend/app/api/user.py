@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
+from backend.app.core.capabilities import SCOPE_ACCOUNT_DELETE, require_scope
 from backend.app.core.database import get_db
 from backend.app.core.dependencies import get_current_user
 from backend.app.core.security import (
@@ -285,7 +286,7 @@ def export_my_data(
 def delete_my_account(
     req: DeleteAccountRequest,
     response: Response,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scope(SCOPE_ACCOUNT_DELETE, allow_agent=False)),
     db: Session = Depends(get_db),
 ):
     """

@@ -416,7 +416,11 @@ class SQLInjectionAndFormSecurityMiddleware(BaseHTTPMiddleware):
 
         response = await call_next(request)
 
-        # 3. Add defense-in-depth OWASP security response headers
+        # 3. Add defense-in-depth OWASP security response headers & hide server fingerprint
+        if "server" in response.headers:
+            del response.headers["server"]
+        if "x-powered-by" in response.headers:
+            del response.headers["x-powered-by"]
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-XSS-Protection"] = "1; mode=block"

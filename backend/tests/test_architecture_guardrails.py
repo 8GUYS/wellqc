@@ -30,7 +30,6 @@ AUTH_DEPENDENCIES = {
 # Any new public endpoint MUST be consciously added here and reviewed.
 ALLOWED_PUBLIC_ROUTES = {
     ("GET", "/api/health"),
-    ("GET", "/api/standardisation/curves"),
     # Auth lifecycle endpoints (public by design)
     ("POST", "/api/auth/login"),
     ("POST", "/api/auth/register"),
@@ -40,8 +39,7 @@ ALLOWED_PUBLIC_ROUTES = {
     ("POST", "/api/auth/forgot-password"),
     ("POST", "/api/auth/reset-password"),
     ("GET", "/api/auth/invite/{token}"),
-    # Public pricing catalog & Paystack HMAC-verified webhook
-    ("GET", "/api/payments/plans"),
+    # Paystack HMAC-verified webhook
     ("POST", "/api/payments/webhook"),
     # Public lead capture & marketing forms
     ("POST", "/api/leads/demo"),

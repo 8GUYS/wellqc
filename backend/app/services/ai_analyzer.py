@@ -4,6 +4,7 @@ from typing import Dict, List, Literal
 
 from pydantic import BaseModel
 
+from backend.app.core.ai_containment import sanitize_untrusted_text
 from backend.app.schemas.enums import AnomalySeverity, AnomalyType, QualityGrade
 from backend.app.services.parser import ParsedLAS
 from backend.app.services.quality_engine import AnomalyReportItem, EXPECTED_KEY_CURVES, QualityAnalysisResult
@@ -51,8 +52,8 @@ def _join(names: List[str], limit: int = 6) -> str:
 
 
 def generate_ai_analysis(las: ParsedLAS, qa_result: QualityAnalysisResult) -> AIAnalysisOutput:
-    well_name = las.wellInfo.wellName
-    unit = las.wellInfo.depthUnit
+    well_name = sanitize_untrusted_text(las.wellInfo.wellName, max_len=120, context="las.wellName") or "Unnamed Well"
+    unit = sanitize_untrusted_text(las.wellInfo.depthUnit, max_len=16, context="las.depthUnit") or "FT"
     anomalies = qa_result.anomalies
     critical = [a for a in anomalies if a.severity in (AnomalySeverity.CRITICAL, "CRITICAL")]
     warnings = [a for a in anomalies if a.severity in (AnomalySeverity.WARNING, "WARNING")]

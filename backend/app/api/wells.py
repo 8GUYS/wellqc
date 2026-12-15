@@ -3,10 +3,13 @@ from datetime import datetime, timezone
 import json
 import logging
 from typing import Any, Dict, List, Optional, Tuple
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from sqlalchemy.orm import Session, selectinload, defer
 from sqlalchemy import desc, asc, or_
+from backend.app.core.ai_containment import MAX_BULK_DELETE_WELLS
+from backend.app.core.capabilities import SCOPE_WELLS_DELETE, require_scope
 from backend.app.core.database import get_db
+from backend.app.core.hitl import issue_approval_token, verify_and_consume_approval_token
 from backend.app.core.dependencies import get_current_user
 from backend.app.core.security import compute_nuprc_seal, normalize_role
 from backend.app.core.tenancy import (
@@ -1162,12 +1165,75 @@ def _purge_well_r2_objects(well: Well) -> int:
     return purged
 
 
+@router.post(
+    "/bulk-delete/preview",
+    dependencies=[Depends(RateLimitDependency(max_requests=30, window_seconds=60, action="bulk_delete_preview"))],
+    summary="Preview Bulk Delete Wells (HITL Approval Step 1)",
+)
+def preview_bulk_delete_wells(
+    payload: BulkDeleteWellsRequest,
+    current_user: User = Depends(require_scope(SCOPE_WELLS_DELETE, allow_agent=False)),
+    db: Session = Depends(get_db),
+):
+    """Pillar 3 (HITL): Compute exact blast radius and issue a single-use signed approval token."""
+    clean_ids = [w_id.strip() for w_id in (payload.wellIds or []) if w_id and w_id.strip()]
+    if not clean_ids:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No well IDs provided for bulk deletion preview.",
+        )
+    if len(clean_ids) > MAX_BULK_DELETE_WELLS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Bulk delete is capped at {MAX_BULK_DELETE_WELLS} wells per request to limit blast radius.",
+        )
+
+    wells = (
+        db.query(Well)
+        .options(selectinload(Well.lasFiles))
+        .filter(
+            or_(
+                Well.id.in_(clean_ids),
+                Well.apiNo.in_(clean_ids),
+                Well.name.in_(clean_ids),
+            )
+        )
+        .all()
+    )
+    unauthorized = [w for w in wells if not _can_delete_well(current_user, w)]
+    if unauthorized:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only delete wells you uploaded.",
+        )
+
+    resolved_ids = sorted(w.id for w in wells)
+    r2_blob_count = sum(1 for w in wells for lf in (w.lasFiles or []) if getattr(lf, "r2Key", None))
+    approval = issue_approval_token(
+        user_id=current_user.id,
+        action="BULK_DELETE_WELLS",
+        target_payload={"wellIds": resolved_ids},
+    )
+
+    return {
+        "wellCount": len(wells),
+        "r2BlobCount": r2_blob_count,
+        "wells": [{"id": w.id, "name": w.name} for w in wells],
+        "summary": (
+            f"Will permanently delete {len(wells)} well(s) and purge {r2_blob_count} stored LAS blob(s)."
+        ),
+        **approval,
+    }
+
+
 @router.post("/bulk-delete", response_model=BulkDeleteWellsResponse, summary="Bulk Delete Wells")
 @router.delete("/bulk-delete", response_model=BulkDeleteWellsResponse, include_in_schema=False)
 def bulk_delete_wells(
     payload: Optional[BulkDeleteWellsRequest] = None,
     ids: Optional[str] = None,
-    current_user: User = Depends(get_current_user),
+    x_approval_token: Optional[str] = Header(None, alias="X-Approval-Token"),
+    x_require_approval: Optional[str] = Header(None, alias="X-Require-Approval"),
+    current_user: User = Depends(require_scope(SCOPE_WELLS_DELETE, allow_agent=False)),
     db: Session = Depends(get_db),
 ):
     target_ids = []
@@ -1187,6 +1253,11 @@ def bulk_delete_wells(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No valid well IDs provided for bulk deletion.",
+        )
+    if len(clean_ids) > MAX_BULK_DELETE_WELLS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Bulk delete is capped at {MAX_BULK_DELETE_WELLS} wells per request to limit blast radius.",
         )
 
     wells = (
@@ -1216,6 +1287,15 @@ def bulk_delete_wells(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You can only delete wells you uploaded.",
+        )
+
+    # Pillar 3 (HITL): Verify signed single-use approval token whenever supplied or explicitly required
+    if x_approval_token is not None or (x_require_approval or "").strip() == "1":
+        verify_and_consume_approval_token(
+            token=x_approval_token,
+            user_id=current_user.id,
+            action="BULK_DELETE_WELLS",
+            target_payload={"wellIds": sorted(w.id for w in wells)},
         )
 
     deleted_ids = []
@@ -1254,7 +1334,7 @@ def bulk_delete_wells(
 @router.delete("/{id}")
 def delete_well(
     id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scope(SCOPE_WELLS_DELETE, allow_agent=False)),
     db: Session = Depends(get_db),
 ):
     clean_id = (id or "").strip()

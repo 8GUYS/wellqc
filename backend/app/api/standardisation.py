@@ -141,7 +141,7 @@ def _workspace_context(db: Session, user: User) -> Dict[str, Any]:
 
 
 @router.get("/curves")
-def get_standard_curves():
+def get_standard_curves(current_user: User = Depends(get_current_user)):
     return {"curves": [c.model_dump() for c in dict.values(STANDARD_CURVES)]}
 
 

@@ -6,6 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
+from backend.app.core.ai_containment import MAX_BULK_DELETE_USERS
+from backend.app.core.capabilities import SCOPE_ADMIN_WRITE, require_scope
 from backend.app.core.database import get_db
 from backend.app.core.config import settings
 from backend.app.core.ssrf import enforce_safe_url
@@ -440,6 +442,7 @@ def delete_user(
 @router.delete("/users/bulk")
 def bulk_delete_users(
     req: BulkDeleteUsersRequest,
+    _scope_guard: User = Depends(require_scope(SCOPE_ADMIN_WRITE, allow_agent=False)),
     admin: User = Depends(get_current_admin_user),
     db: Session = Depends(get_db),
 ):
@@ -447,6 +450,11 @@ def bulk_delete_users(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No user IDs provided for deletion.",
+        )
+    if len(req.userIds) > MAX_BULK_DELETE_USERS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Bulk user deletion is capped at {MAX_BULK_DELETE_USERS} accounts per request to limit blast radius.",
         )
 
     # Filter out current admin to prevent accidental self-deletion

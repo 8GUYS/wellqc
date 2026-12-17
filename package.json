@@ -35,7 +35,7 @@
     "recharts": "^3.10.1",
     "tailwind-merge": "^3.6.0",
     "three": "^0.187.0",
-    "ws": "^8.21.3"
+    "ws": "^8.23.0"
   },
   "devDependencies": {
     "@emnapi/core": "^1.11.3",
@@ -63,15 +63,17 @@
     "typescript": "^5"
   },
   "overrides": {
+    "cross-spawn": "^7.1.1",
     "dompurify": "^3.5.0",
+    "glob": "^14.0.6",
     "webpack-bundle-analyzer": {
       "ws": "^7.5.14"
     },
-    "minimatch": "^11.0.8",
+    "minimatch": "^11.0.10",
     "deepmerge": "^4.3.1",
     "zod": "3.25.76",
     "test-exclude": {
-      "glob": "^13.0.6"
+      "glob": "^14.0.6"
     }
   }
 }

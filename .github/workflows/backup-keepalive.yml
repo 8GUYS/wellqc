@@ -10,9 +10,9 @@ on:
     branches:
       - main
   schedule:
-    # Also runs daily at 01:50 UTC — 10 minutes before the backup cron (02:00 UTC)
+    # Runs weekly every Sunday at 01:50 UTC — 10 minutes before the weekly backup cron (02:00 UTC)
     # This ensures the scheduler is "warm" before the backup fires
-    - cron: '50 1 * * *'
+    - cron: '50 1 * * 0'
 
 jobs:
   keepalive:

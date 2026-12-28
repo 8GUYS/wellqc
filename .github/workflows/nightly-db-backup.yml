@@ -1,9 +1,9 @@
-name: Nightly Database Backup to Cloudflare R2
+name: Weekly Database Backup to Cloudflare R2
 
 on:
   schedule:
-    # Runs every day at 02:00 UTC (03:00 WAT)
-    - cron: '0 2 * * *'
+    # Runs weekly every Sunday at 02:00 UTC (03:00 WAT) to conserve Neon Free quota
+    - cron: '0 2 * * 0'
   workflow_dispatch: # Allows manual trigger from GitHub Actions UI
 
 jobs:
